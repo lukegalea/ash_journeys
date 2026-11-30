@@ -8,8 +8,9 @@ defmodule AshJourneys.Verifiers.VerifyJourney do
     * every step has narration (a `say`), and each `say`'s `%{name}` placeholders
       and its `ui/1` bindings match one to one;
     * every binding a step names (`on:`, `{:row, binding}`, `expect record:`) is
-      bound by the world, and every `timestamps` entry pins a bound record against
-      a `clock`;
+      bound by the world or by an earlier `submit … as:`, a `submit` never rebinds
+      a name, and every `timestamps` entry pins a bound record against a `clock`;
+    * every `fill` value is JSON data;
     * figure names are unique in their step, a `:dialog` frame follows a row
       action declared `confirm: true`, and every mask has a fixed-width box;
     * every `expect` expects something, and `one_correlation` and `audit` qualify a
@@ -18,7 +19,19 @@ defmodule AshJourneys.Verifiers.VerifyJourney do
 
   use Spark.Dsl.Verifier
 
-  alias AshJourneys.Dsl.{Expect, Figure, Journey, RowAction, Say, Step, World}
+  alias AshJourneys.Dsl.{
+    Expect,
+    Fill,
+    Figure,
+    Journey,
+    OpenRow,
+    RowAction,
+    Say,
+    Step,
+    Submit,
+    World
+  }
+
   alias AshJourneys.{Info, Ir, Ui}
   alias AshJourneys.Verifiers.Errors
 
@@ -56,7 +69,9 @@ defmodule AshJourneys.Verifiers.VerifyJourney do
       duplicates(dsl, journey, journey.personas, "persona"),
       duplicates(dsl, journey, journey.steps, "step"),
       world(dsl, journey, bound),
-      Enum.flat_map(journey.steps, &step(dsl, journey, &1, personas, bound))
+      journey.steps
+      |> Enum.flat_map_reduce(bound, &step(dsl, journey, &1, personas, &2))
+      |> elem(0)
     ])
   end
 
@@ -150,13 +165,15 @@ defmodule AshJourneys.Verifiers.VerifyJourney do
           """)
         ]
 
-    Enum.concat([
-      persona,
-      narration,
-      duplicates(dsl, journey, for(%Figure{} = figure <- step.body, do: figure), "figure"),
-      Enum.flat_map(step.narration, &say(dsl, journey, path, &1)),
-      body(dsl, journey, path, step.body, bound)
-    ])
+    {body, bound} = body(dsl, journey, path, step.body, bound)
+
+    {Enum.concat([
+       persona,
+       narration,
+       duplicates(dsl, journey, for(%Figure{} = figure <- step.body, do: figure), "figure"),
+       Enum.flat_map(step.narration, &say(dsl, journey, path, &1)),
+       body
+     ]), bound}
   end
 
   defp say(dsl, journey, path, %Say{text: text, bindings: bindings} = say) do
@@ -190,18 +207,50 @@ defmodule AshJourneys.Verifiers.VerifyJourney do
 
   defp say(_dsl, _journey, _path, _note), do: []
 
+  # The step's errors, and the bindings after it: those it was given and any its
+  # `submit`s bind.
   defp body(dsl, journey, path, body, bound) do
-    {errors, _confirmed?} =
-      Enum.flat_map_reduce(body, false, fn entity, confirmed? ->
+    {errors, {_confirmed?, bound}} =
+      Enum.flat_map_reduce(body, {false, bound}, fn entity, {confirmed?, bound} ->
         confirmed? = confirmed? or match?(%RowAction{confirm: true}, entity)
-        {entry(dsl, journey, path, entity, bound, confirmed?), confirmed?}
+        errors = entry(dsl, journey, path, entity, bound, confirmed?)
+        {errors, {confirmed?, binds(entity, bound)}}
       end)
 
-    errors
+    {errors, bound}
   end
+
+  defp binds(%Submit{as: name}, bound) when name != nil, do: MapSet.put(bound, name)
+  defp binds(_entity, bound), do: bound
 
   defp entry(dsl, journey, path, %RowAction{} = action, bound, _confirmed?),
     do: binding(dsl, journey, path, action, action.on, bound)
+
+  defp entry(dsl, journey, path, %OpenRow{} = open_row, bound, _confirmed?),
+    do: binding(dsl, journey, path, open_row, open_row.on, bound)
+
+  defp entry(dsl, journey, path, %Submit{as: name} = submit, bound, _confirmed?) do
+    if name != nil and name in bound,
+      do: [
+        err(dsl, journey, submit, path, """
+        submit binds #{inspect(name)}, which is already bound; give the record it \
+        submits a name of its own\
+        """)
+      ],
+      else: []
+  end
+
+  defp entry(dsl, journey, path, %Fill{values: values} = fill, _bound, _confirmed?) do
+    for {name, value} <- values, problem = json_problem(value), problem != nil do
+      err(
+        dsl,
+        journey,
+        fill,
+        path,
+        "fill #{inspect(name)}: the value must be JSON data: #{problem}"
+      )
+    end
+  end
 
   defp entry(dsl, journey, path, %Figure{} = figure, bound, confirmed?) do
     rows = for {:row, name} <- [figure.frame, figure.highlight], do: name
@@ -226,14 +275,14 @@ defmodule AshJourneys.Verifiers.VerifyJourney do
   defp entry(dsl, journey, path, %Expect{} = expect, bound, _confirmed?) do
     nothing =
       if expect.trace == [] and is_nil(expect.record) and is_nil(expect.lands_on) and
-           not expect.audit,
+           not expect.audit and expect.shows == [],
          do: [
            err(
              dsl,
              journey,
              expect,
              path,
-             "expect expects nothing; give it a trace, record or lands_on"
+             "expect expects nothing; give it a trace, record, lands_on or shows"
            )
          ],
          else: []
@@ -259,6 +308,13 @@ defmodule AshJourneys.Verifiers.VerifyJourney do
   end
 
   defp entry(_dsl, _journey, _path, _open, _bound, _confirmed?), do: []
+
+  defp json_problem(value) do
+    Ir.json(value)
+    nil
+  rescue
+    e in ArgumentError -> Exception.message(e)
+  end
 
   defp masks(dsl, journey, path, %Figure{name: name, mask: masks} = figure) do
     duplicates =

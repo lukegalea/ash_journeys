@@ -14,6 +14,10 @@ defmodule AshJourneys.Manifest.Step do
     * `correlation_id` and `span_ids`: the trace the step's actions produced.
     * `figures`: what the step captured (`AshJourneys.Manifest.Figure`).
     * `error`: the failure, for a step that did not pass.
+    * `bound`: the record each `submit … as:` of the step bound, binding name to
+      the record's primary key as a string. A manifest records the key only when
+      it binds something, so runs of journeys without such a submit read and
+      write as they did before it existed.
   """
 
   defstruct [
@@ -26,7 +30,8 @@ defmodule AshJourneys.Manifest.Step do
     :error,
     attempts: 1,
     span_ids: [],
-    figures: []
+    figures: [],
+    bound: %{}
   ]
 
   @type status :: :passed | :failed | :errored | :skipped
@@ -41,7 +46,8 @@ defmodule AshJourneys.Manifest.Step do
           correlation_id: String.t() | nil,
           span_ids: [String.t()],
           figures: [AshJourneys.Manifest.Figure.t()],
-          error: String.t() | nil
+          error: String.t() | nil,
+          bound: %{String.t() => String.t()}
         }
 
   @doc "The step statuses a manifest may record."

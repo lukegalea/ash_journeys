@@ -1,6 +1,7 @@
 defmodule AshJourneys.Test.Member do
   @moduledoc """
-  Fixture: people with a lifecycle, shown on one A2UI table with three row actions.
+  Fixture: people with a lifecycle, shown on one A2UI table with three row actions,
+  and added through a form with no steps.
   `:remove` is a destroy, so the admin catalog asks for confirmation and the basic
   catalog does not.
   """
@@ -49,6 +50,11 @@ defmodule AshJourneys.Test.Member do
     component :table, :people do
       fields [:email, :lifecycle_status, :created_on]
       row_actions [:deactivate, :activate, :remove]
+    end
+
+    component :form do
+      fields [:email]
+      create_action :create
     end
 
     action :deactivate do

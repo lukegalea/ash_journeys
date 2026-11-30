@@ -25,6 +25,9 @@ defmodule AshJourneys.Index do
 
   alias AshJourneys.{Info, Lock, Manifest, SurfaceLookup}
 
+  # The body node types that act on the surface the persona is on.
+  @acts ~w(row_action fill next_step back submit open_row search)
+
   @typedoc "A declared journey, as `AshJourneys.Lock.declared/1` gives each one."
   @type journey :: %{
           required(:module) => module(),
@@ -38,9 +41,11 @@ defmodule AshJourneys.Index do
 
     * `opens`: the surfaces a step opens;
     * `lands_on`: the surfaces a step expects its persona to land on;
-    * `acts_on`: the surfaces a step performs a row action on;
+    * `acts_on`: the surfaces a step performs a row action on, fills, walks or
+      submits a form on, or opens or searches a table row on;
     * `surfaces`: all three, once each;
-    * `tables`: the tables a figure frames or a row action belongs to;
+    * `tables`: the tables a figure frames, a row action belongs to, or a step
+      opens a row of or searches;
     * `row_actions`: each row action with its table, and the Ash resource and
       action it runs, from the surface's A2UI manifest.
 
@@ -139,6 +144,11 @@ defmodule AshJourneys.Index do
         row_actions = row_actions |> Enum.map(&elem(&1, 1)) |> Enum.sort()
         %{opens: opens, lands_on: lands_on, acts_on: acts_on} = surface_refs(ir)
 
+        named =
+          for %{"type" => type} = item <- body(ir),
+              type in ~w(open_row search),
+              do: %{surface: item["surface"], table: item["table"]}
+
         framed =
           for %{"type" => "figure", "frame" => %{"type" => "table"} = frame} <- body(ir),
               do: %{surface: frame["surface"], table: frame["table"]}
@@ -151,7 +161,7 @@ defmodule AshJourneys.Index do
            lands_on: lands_on,
            acts_on: acts_on,
            surfaces: Enum.sort(Enum.uniq(opens ++ lands_on ++ acts_on)),
-           tables: Enum.sort(Enum.uniq(framed ++ tables)),
+           tables: Enum.sort(Enum.uniq(framed ++ tables ++ named)),
            row_actions: row_actions
          }}
 
@@ -217,8 +227,9 @@ defmodule AshJourneys.Index do
   defp surface_ref(%{"type" => "expect", "lands_on" => surface}) when surface != nil,
     do: {:lands_on, surface}
 
-  defp surface_ref(%{"type" => "row_action", "surface" => surface}) when surface != nil,
-    do: {:acts_on, surface}
+  defp surface_ref(%{"type" => type, "surface" => surface})
+       when type in @acts and surface != nil,
+       do: {:acts_on, surface}
 
   defp surface_ref(_item), do: nil
 

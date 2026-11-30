@@ -418,4 +418,230 @@ defmodule AshJourneys.VerifiersTest do
                "surfaces: AshJourneys.Test.Personas must be a module implementing AshJourneys.SurfaceRegistry"
     end
   end
+
+  describe "forms, rows and what a page shows" do
+    # A valid step on the teams surface, with `line` added at the end of its body.
+    defp teams_step(line) do
+      """
+      step :create, as: :admin do
+        open :teams
+        say "Open the teams."
+        #{line}
+      end
+      """
+    end
+
+    test "a journey using every new step verifies cleanly" do
+      steps = """
+      step :create, as: :admin do
+        open :teams
+        fill "form.create", name: "Platform", code: "PLT"
+        say "Fill in %{name} on %{step}.", name: ui({:field, "form.create", :name}), step: ui({:step, "form.create", "basics"})
+        figure :basics, frame: {:form, "form.create"}
+        next_step "form.create"
+        back "form.create"
+        next_step "form.create"
+        submit "form.create", as: :team
+      end
+
+      step :find, as: :admin do
+        search "teams", "Plat"
+        open_row "teams", on: :team
+        say "Find it in %{section} and choose %{open}.", section: ui({:section, "all"}), open: ui({:primary_action, "teams"})
+        expect shows: [{:section, "all"}, {:field, "all", :name}, {:field, "form.update", :code}]
+        figure :found, frame: {:section, "all"}
+      end
+      """
+
+      assert {_source, []} = verify(steps)
+    end
+
+    test "an unknown form, in fill, submit, next_step and back" do
+      for line <- [
+            ~s(fill "form.delete", name: "X"),
+            ~s(submit "form.delete"),
+            ~s(next_step "form.delete"),
+            ~s(back "form.delete")
+          ] do
+        message =
+          assert_located(teams_step(line), ~s(surface :teams has no form "form.delete"), line)
+
+        assert message =~ ~s(["form.create", "form.update"])
+      end
+    end
+
+    test "an unknown field" do
+      line = ~s(fill "form.create", name: "X", colour: "red")
+      message = assert_located(teams_step(line), ~s("form.create" has no field :colour), line)
+      assert message =~ "[:name, :code, :size, :lead]"
+    end
+
+    test "an uncastable fill value names the action input and its type" do
+      line = ~s(fill "form.create", name: "X", size: "many")
+
+      message =
+        assert_located(
+          teams_step(line),
+          ~s(fill "form.create": "many" does not cast to :size: the input :size of ) <>
+            "AshJourneys.Test.Team.create is Ash.Type.Integer",
+          line
+        )
+
+      assert message =~ "[min: 1]"
+    end
+
+    test "a fill value outside the input's constraints" do
+      line = ~s(fill "form.create", name: "X", size: 0)
+
+      message =
+        assert_located(teams_step(line), "0 does not cast to :size", line)
+
+      assert message =~ "Ash.Type.Integer [min: 1]"
+      assert message =~ "1"
+    end
+
+    test "a fill value that is not JSON data" do
+      line = ~s(fill "form.create", name: {:a, :b})
+      {source, errors} = verify(teams_step(line))
+
+      # It does not cast either; both are said, at the fill.
+      assert Enum.map(errors, & &1.message)
+             |> Enum.any?(&(&1 =~ "fill :name: the value must be JSON data"))
+
+      assert Enum.all?(errors, &(:erl_anno.line(&1.location) == line_of(source, line)))
+    end
+
+    test "walking a form that has no steps" do
+      steps = """
+      step :find, as: :admin do
+        open :people
+        say "Open the list."
+        next_step "form.create"
+      end
+      """
+
+      assert_located(
+        steps,
+        ~s|next_step "form.create": the form has no steps; next_step walks a stepped form|,
+        "next_step"
+      )
+    end
+
+    test "an unknown wizard step in ui/1" do
+      line = ~s|say "On %{step}.", step: ui({:step, "form.create", "extras"})|
+      steps = teams_step("") |> String.replace(~s(say "Open the teams."), line)
+      message = assert_located(steps, ~s(form "form.create" has no step "extras"), "say ")
+      assert message =~ ~s(["basics", "details"])
+    end
+
+    test "an unknown table, to open a row of and to search" do
+      for line <- [~s(open_row "staff", on: :leaver), ~s(search "staff", "x")] do
+        message = assert_located(teams_step(line), ~s(surface :teams has no table "staff"), line)
+        assert message =~ ~s(["teams"])
+      end
+    end
+
+    test "a table with no search box" do
+      steps = """
+      step :find, as: :admin do
+        open :people
+        say "Open the list."
+        search "people", "Ana"
+      end
+      """
+
+      assert_located(steps, ~s(search "people": the table has no search box), "search ")
+    end
+
+    test "a table with no primary action in ui/1" do
+      steps = """
+      step :find, as: :admin do
+        open :people
+        say "Choose %{open}.", open: ui({:primary_action, "people"})
+      end
+      """
+
+      assert_located(steps, "the table declares no primary action", "say ")
+    end
+
+    test "an unknown section, to expect, to frame and in ui/1" do
+      for {line, marker} <- [
+            {~s|expect shows: [{:section, "archive"}]|, "expect "},
+            {~s|figure :archive, frame: {:section, "archive"}|, "figure "}
+          ] do
+        message =
+          assert_located(teams_step(line), ~s(surface :teams has no section "archive"), marker)
+
+        assert message =~ ~s(["all"])
+      end
+
+      line = ~s|say "In %{section}.", section: ui({:section, "archive"})|
+      steps = teams_step("") |> String.replace(~s(say "Open the teams."), line)
+      assert_located(steps, ~s(surface :teams has no section "archive"), "say ")
+    end
+
+    test "an unknown form to frame" do
+      line = ~s|figure :form, frame: {:form, "form.delete"}|
+      assert_located(teams_step(line), ~s(surface :teams has no form "form.delete"), "figure ")
+    end
+
+    test "an unknown field of a section or form, to expect and in ui/1" do
+      line = ~s|expect shows: [{:field, "all", :lead}]|
+      message = assert_located(teams_step(line), ~s("all" has no field :lead), "expect ")
+      assert message =~ "[:name, :code, :size]"
+
+      line = ~s|expect shows: [{:field, "archive", :name}]|
+
+      message =
+        assert_located(
+          teams_step(line),
+          ~s(surface :teams has no form or section "archive"),
+          "expect "
+        )
+
+      assert message =~ ~s(its forms are ["form.create", "form.update"], its sections ["all"])
+
+      line = ~s|say "Fill in %{name}.", name: ui({:field, "form.create", :colour})|
+      steps = teams_step("") |> String.replace(~s(say "Open the teams."), line)
+      assert_located(steps, ~s("form.create" has no field :colour), "say ")
+    end
+
+    test "an unbound binding to open a row of" do
+      line = ~s(open_row "teams", on: :team)
+      assert_located(teams_step(line), ":team is not bound by the world", line)
+    end
+
+    test "a binding used before the submit that binds it" do
+      steps = """
+      step :find, as: :admin do
+        open :teams
+        open_row "teams", on: :team
+        say "Open it."
+      end
+
+      step :create, as: :admin do
+        fill "form.create", name: "Platform"
+        submit "form.create", as: :team
+        say "Create it."
+      end
+      """
+
+      assert_located(steps, ":team is not bound by the world", "open_row")
+    end
+
+    test "a submit that rebinds a name" do
+      line = ~s(submit "form.create", as: :leaver)
+      assert_located(teams_step(line), "submit binds :leaver, which is already bound", line)
+    end
+
+    test "a trace after a submit is checked against the form's resource" do
+      line = ~s|submit "form.create"\n  expect trace: [{:ash_action, :archive}]|
+
+      assert_located(
+        teams_step(line),
+        "trace names Ash action :archive, which AshJourneys.Test.Team does not have",
+        "expect "
+      )
+    end
+  end
 end

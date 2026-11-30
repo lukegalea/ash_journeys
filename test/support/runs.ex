@@ -26,9 +26,9 @@ defmodule AshJourneys.Test.Runs do
     root
   end
 
-  @doc "The declared journeys of the test fixtures."
-  def declared do
-    {:ok, declared} = Lock.declared([AshJourneys.Test.Offboarding])
+  @doc "The declared journeys of the test fixtures (the offboarding ones by default)."
+  def declared(modules \\ [AshJourneys.Test.Offboarding]) do
+    {:ok, declared} = Lock.declared(modules)
     declared
   end
 
@@ -49,11 +49,13 @@ defmodule AshJourneys.Test.Runs do
 
   @doc """
   The manifest a passing run of `journey` in `locale` records, for `rasters`
-  (figure key => raster). Each figure's file is named after its key.
+  (figure key => raster), on surfaces rendered with `manifest_opts`. Each figure's
+  file is named after its key, and each record a `submit … as:` binds is
+  `"rec-<binding>"`.
   """
-  def manifest(declared, run_id, journey, locale, rasters) do
+  def manifest(declared, run_id, journey, locale, rasters, manifest_opts \\ []) do
     %{ir: ir, hash: hash} = declared[journey]
-    {:ok, texts} = L10n.texts(declared[journey], locale)
+    {:ok, texts} = L10n.texts(declared[journey], locale, manifest_opts)
 
     steps =
       ir["steps"]
@@ -87,7 +89,14 @@ defmodule AshJourneys.Test.Runs do
           cursor: %{from: index * 3, to: index * 3 + 3},
           correlation_id: if(traced?, do: "corr-#{index}"),
           span_ids: if(traced?, do: ["span-#{index}-a", "span-#{index}-b"], else: []),
-          figures: figures
+          figures: figures,
+          bound:
+            for(
+              %{"type" => "submit", "as" => name} <- step["body"],
+              name != nil,
+              into: %{},
+              do: {name, "rec-#{name}"}
+            )
         }
       end)
 
@@ -125,12 +134,17 @@ defmodule AshJourneys.Test.Runs do
 
   @doc """
   Writes a candidate: the manifest (after `edit`) and one figure file per key of
-  `rasters`. Returns the candidate directory.
+  `rasters`, its texts resolved with `manifest_opts`. Returns the candidate
+  directory.
   """
   def write!(root, declared, run_id, journey, locale, opts \\ []) do
     rasters = Keyword.get_lazy(opts, :rasters, fn -> rasters(declared, journey) end)
     edit = Keyword.get(opts, :edit, & &1)
-    manifest = declared |> manifest(run_id, journey, locale, rasters) |> edit.()
+    manifest_opts = Keyword.get(opts, :manifest_opts, [])
+
+    manifest =
+      declared |> manifest(run_id, journey, locale, rasters, manifest_opts) |> edit.()
+
     dir = Run.candidate_dir(root, run_id, journey, locale)
     Manifest.write!(manifest, dir)
 

@@ -158,7 +158,8 @@ defmodule AshJourneys.L10n do
 
   @doc """
   The label a `ui/1` binding of a journey's IR renders in `locale`: a surface's
-  title, or a row action's button text. `registry` is the host's
+  title, a row action's button text, a field's label, a wizard step's title, a
+  table's primary action or a section nav entry (`AshJourneys.Ui`). `registry` is the host's
   `AshJourneys.SurfaceRegistry`, `backend` its Gettext backend (or `nil`), and
   `manifest_opts` the `AshA2ui.Manifest` options the runs used (`:catalog`).
   Anything the surface no longer has is an error.
@@ -181,6 +182,45 @@ defmodule AshJourneys.L10n do
 
   defp resolve(%{"type" => "row_action", "id" => id}, manifest, surface) do
     with {:ok, action} <- SurfaceLookup.row_action(manifest, id, surface), do: {:ok, action.label}
+  end
+
+  defp resolve(%{"type" => "field", "in" => container, "field" => name}, manifest, surface) do
+    with {:ok, container} <- SurfaceLookup.container(manifest, container, surface),
+         {:ok, name} <- existing_atom(name),
+         {:ok, field} <- SurfaceLookup.field(container, name),
+         do: {:ok, field.label}
+  end
+
+  defp resolve(%{"type" => "step", "form" => form, "step" => step}, manifest, surface) do
+    with {:ok, form} <- SurfaceLookup.form(manifest, form, surface),
+         {:ok, step} <- SurfaceLookup.step(form, step),
+         do: {:ok, step.title}
+  end
+
+  defp resolve(%{"type" => "primary_action", "table" => table}, manifest, surface) do
+    case SurfaceLookup.table(manifest, table, surface) do
+      {:ok, %{primary_action: %{label: label}}} ->
+        {:ok, label}
+
+      {:ok, _table} ->
+        {:error,
+         "table #{inspect(table)} of surface #{inspect(surface)} draws no primary action on this catalog"}
+
+      error ->
+        error
+    end
+  end
+
+  defp resolve(%{"type" => "section", "section" => section}, manifest, surface) do
+    with {:ok, section} <- SurfaceLookup.section(manifest, section, surface),
+         do: {:ok, section.label}
+  end
+
+  # A field name in an IR names a declared field, so its atom exists.
+  defp existing_atom(name) do
+    {:ok, String.to_existing_atom(name)}
+  rescue
+    ArgumentError -> {:error, "#{inspect(name)} is not a field"}
   end
 
   defp backend_opts(nil), do: []

@@ -10,6 +10,10 @@ defmodule AshJourneys.Dsl do
     * row-action and table ids (`row_action`, `frame: {:table, id}`,
       `ui({:row_action, id})`) against the `AshA2ui.Manifest` of the surface the
       step's persona is on;
+    * form, field, wizard step, table, section and primary action ids (`fill`,
+      `submit`, `next_step`, `back`, `open_row`, `search`, `expect shows:`,
+      `frame: {:form | :section, id}` and their `ui/1` labels) against that
+      manifest, and every `fill` value cast against the form action's input;
     * Ash actions (`expect trace: [{:ash_action, name}]`) against the resource the
       row action runs on.
 
@@ -72,11 +76,93 @@ defmodule AshJourneys.Dsl do
     ]
   }
 
+  @fill %Spark.Dsl.Entity{
+    name: :fill,
+    describe: """
+    Fills fields of a form on the surface the persona is on. The id is the form's
+    `AshA2ui.Manifest` id (`"form.create"` or `"form.update"`), and each value is
+    cast against the input of the form's Ash action it fills. An edit form edits
+    the record the persona last opened with `open_row` on the form's table.
+    """,
+    examples: [~S|fill "form.create", name: "Platform", code: "PLT"|],
+    target: Dsl.Fill,
+    args: [:form, {:optional, :values, []}],
+    schema: [
+      form: [type: :string, required: true, doc: "The form's manifest id."],
+      values: [
+        type: :keyword_list,
+        default: [],
+        doc: "Field name to value, each JSON data (a string, number, boolean or atom)."
+      ]
+    ]
+  }
+
+  @submit %Spark.Dsl.Entity{
+    name: :submit,
+    describe: """
+    Submits a form, by its manifest id. `as` binds the record it created or updated,
+    so later steps can name it like a world binding (`open_row … on: :team`).
+    """,
+    examples: [~S|submit "form.create", as: :team|],
+    target: Dsl.Submit,
+    args: [:form],
+    schema: [
+      form: [type: :string, required: true, doc: "The form's manifest id."],
+      as: [type: :atom, doc: "A binding for the record the form created or updated."]
+    ]
+  }
+
+  @next_step %Spark.Dsl.Entity{
+    name: :next_step,
+    describe: "Moves a stepped form, by its manifest id, on to its next step.",
+    examples: [~S|next_step "form.create"|],
+    target: Dsl.NextStep,
+    args: [:form],
+    schema: [form: [type: :string, required: true, doc: "The form's manifest id."]]
+  }
+
+  @back %Spark.Dsl.Entity{
+    name: :back,
+    describe: "Moves a stepped form, by its manifest id, back to its previous step.",
+    examples: [~S|back "form.create"|],
+    target: Dsl.Back,
+    args: [:form],
+    schema: [form: [type: :string, required: true, doc: "The form's manifest id."]]
+  }
+
+  @open_row %Spark.Dsl.Entity{
+    name: :open_row,
+    describe: """
+    Opens the row of a bound record in a table, by the table's manifest id: the
+    table's primary action where the catalog draws one, else the row's select.
+    """,
+    examples: [~S|open_row "teams", on: :team|],
+    target: Dsl.OpenRow,
+    args: [:table],
+    schema: [
+      table: [type: :string, required: true, doc: "The table's manifest id."],
+      on: [type: :atom, required: true, doc: "The binding whose row it opens."]
+    ]
+  }
+
+  @search %Spark.Dsl.Entity{
+    name: :search,
+    describe: "Types text into a table's search box, by the table's manifest id.",
+    examples: [~S|search "teams", "Platform"|],
+    target: Dsl.Search,
+    args: [:table, :text],
+    schema: [
+      table: [type: :string, required: true, doc: "The table's manifest id."],
+      text: [type: :string, required: true, doc: "The text typed."]
+    ]
+  }
+
   @figure %Spark.Dsl.Entity{
     name: :figure,
     describe: """
     A figure captured at this point of the step. `frame` is what it shows: the
     page, the confirmation dialog, a table, or the row of a bound record.
+    A form or a section frames that part of the surface, by its manifest id.
     `highlight` outlines a bound record's row. Every `mask` entry names a region
     the host knows (a request-time label, say) and gives it a fixed width, so
     the masked text cannot move the layout around it.
@@ -94,11 +180,12 @@ defmodule AshJourneys.Dsl do
           {:or,
            [
              {:in, [:page, :dialog]},
-             {:tuple, [{:in, [:table]}, :string]},
+             {:tuple, [{:in, [:table, :form, :section]}, :string]},
              {:tuple, [{:in, [:row]}, :atom]}
            ]},
         default: :page,
-        doc: "`:page`, `:dialog`, `{:table, table_id}` or `{:row, binding}`."
+        doc:
+          "`:page`, `:dialog`, `{:table, table_id}`, `{:row, binding}`, `{:form, form_id}` or `{:section, section_id}`."
       ],
       highlight: [
         type: {:tuple, [{:in, [:row]}, :atom]},
@@ -119,12 +206,14 @@ defmodule AshJourneys.Dsl do
     own spans must contain, in order; `one_correlation` requires them under one
     correlation id, and `audit` requires the audit rows that correlation id wrote.
     `record` checks a bound record's attributes; `lands_on` the surface the
-    persona ends up on.
+    persona ends up on; `shows` what the page shows: sections by their anchor, and
+    fields of a form or a section.
     """,
     examples: [
       "expect trace: [:handle_event, {:ash_action, :deactivate}], one_correlation: true, audit: true",
       "expect record: {:leaver, lifecycle_status: :inactive}",
-      "expect lands_on: :sign_in"
+      "expect lands_on: :sign_in",
+      ~S|expect shows: [{:section, "all"}, {:field, "form.update", :name}]|
     ],
     target: Dsl.Expect,
     schema: [
@@ -147,7 +236,18 @@ defmodule AshJourneys.Dsl do
         type: {:tuple, [:atom, :keyword_list]},
         doc: "`{binding, attribute: value}`."
       ],
-      lands_on: [type: :atom, doc: "The surface the persona lands on."]
+      lands_on: [type: :atom, doc: "The surface the persona lands on."],
+      shows: [
+        type:
+          {:list,
+           {:or,
+            [
+              {:tuple, [{:in, [:section]}, :string]},
+              {:tuple, [{:in, [:field]}, :string, :atom]}
+            ]}},
+        default: [],
+        doc: "`{:section, id}` and `{:field, form_or_section, name}` the page shows."
+      ]
     ]
   }
 
@@ -201,7 +301,18 @@ defmodule AshJourneys.Dsl do
     args: [:name, {:optional, :as}],
     transform: {Dsl.Step, :transform, []},
     entities: [
-      body: [@open, @row_action, @figure, @expect],
+      body: [
+        @open,
+        @row_action,
+        @fill,
+        @next_step,
+        @back,
+        @submit,
+        @open_row,
+        @search,
+        @figure,
+        @expect
+      ],
       narration: [@say, @note]
     ],
     schema: [

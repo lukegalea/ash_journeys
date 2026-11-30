@@ -7,7 +7,13 @@ defmodule AshJourneys.Dsl.Figure do
 
   defstruct [:name, :highlight, frame: :page, mask: [], __spark_metadata__: nil]
 
-  @type frame :: :page | :dialog | {:table, String.t()} | {:row, atom()}
+  @type frame ::
+          :page
+          | :dialog
+          | {:table, String.t()}
+          | {:row, atom()}
+          | {:form, String.t()}
+          | {:section, String.t()}
   @type mask :: {atom(), [width: String.t()]}
 
   @type t :: %__MODULE__{

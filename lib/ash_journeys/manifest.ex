@@ -116,6 +116,12 @@ defmodule AshJourneys.Manifest do
   end
 
   defp step_json(%Step{} = step) do
+    step
+    |> step_fields()
+    |> then(&if(step.bound == %{}, do: &1, else: Map.put(&1, "bound", step.bound)))
+  end
+
+  defp step_fields(%Step{} = step) do
     %{
       "name" => step.name,
       "actor" => step.actor,
@@ -253,7 +259,30 @@ defmodule AshJourneys.Manifest do
     )
   end
 
+  # `bound` is optional: a step that binds nothing does not record it.
   defp step(map, path) do
+    {bound, bound_problems} =
+      case Map.fetch(map, "bound") do
+        {:ok, value} -> Json.object(&bound/2).(value, "#{path}.bound")
+        :error -> {%{}, []}
+      end
+
+    case step_record(Map.delete(map, "bound"), path) do
+      {%Step{} = step, []} when bound_problems == [] -> {%{step | bound: bound}, []}
+      {_step, problems} -> {nil, problems ++ bound_problems}
+    end
+  end
+
+  defp bound(map, path) do
+    problems =
+      for {key, value} <- Enum.sort(map),
+          not (is_binary(value) and value != ""),
+          do: "#{path}.#{key}: expected a non-empty string, got #{inspect(value)}"
+
+    {if(problems == [], do: map), problems}
+  end
+
+  defp step_record(map, path) do
     record(
       map,
       path,

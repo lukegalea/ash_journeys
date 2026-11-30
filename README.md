@@ -74,12 +74,45 @@ defmodule MyApp.Journeys.Offboarding do
 end
 ```
 
+Steps can also create and edit records, walk a stepped form, find a row and check
+what a page shows, all by manifest ids:
+
+```elixir
+step :create, as: :admin do
+  open :teams
+  fill "form.create", name: "Platform", code: "PLT"
+  say "Fill in %{name} on the %{step} step.",
+    name: ui({:field, "form.create", :name}),
+    step: ui({:step, "form.create", "basics"})
+  figure :basics, frame: {:form, "form.create"}
+  next_step "form.create"
+  submit "form.create", as: :team          # binds the created record
+end
+
+step :rename, as: :admin do
+  search "teams", "Plat"
+  open_row "teams", on: :team              # the edit form edits this row
+  fill "form.update", name: "Core platform"
+  next_step "form.update"
+  submit "form.update"
+  say "Change %{name} in %{section} and save.",
+    name: ui({:field, "form.update", :name}),
+    section: ui({:section, "all"})
+  expect shows: [{:section, "all"}, {:field, "all", :name}],
+         record: {:team, name: "Core platform"}
+end
+```
+
 The verifiers check, when the module compiles:
 
 - every surface id against the host's surface registry;
 - every row-action and table id against the `AshA2ui.Manifest` of the surface the
   step's persona is on (ash_a2ui is an optional dependency);
-- every traced Ash action against the resource the row action runs on;
+- every form, field, wizard step, table, section and primary action a step uses or
+  names against that manifest, and every `fill` value cast against the input of
+  the form's Ash action, naming the input and its type when it does not cast;
+- every traced Ash action against the resource the row action or submitted form
+  runs on;
 - that steps name declared personas and bound records, every step has narration,
   placeholders match their `ui/1` bindings, a `:dialog` frame follows a row action
   declared `confirm: true`, and every mask has a fixed-width box.
@@ -87,7 +120,11 @@ The verifiers check, when the module compiles:
 Errors carry the location of the declaration and fail
 `mix compile --warnings-as-errors`. What only a rendered surface can confirm, such
 as whether a row action really asks for confirmation on the catalog a run uses, is
-checked by `AshJourneys.Preflight.check/3` before a run starts.
+checked by `AshJourneys.Preflight.check/3` before a run starts. So are whether that
+catalog draws the sections and primary actions a journey names, and whether each
+persona walks its forms in order: a stepped form's fields filled on their own step,
+submitted on its last step, a create form's required fields filled, and an edit
+form used only after `open_row` on its table.
 
 `AshJourneys.Info.ir/2` gives a journey as JSON data, and `AshJourneys.Info.hash/2`
 the SHA-256 of its RFC 8785 canonical JSON. The same declaration gives the same
