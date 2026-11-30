@@ -247,22 +247,48 @@ defmodule AshJourneys.Approval do
   end
 
   defp run_problems(manifest, ir, hash, lock) do
-    [
-      manifest.locale not in ir["locales"] &&
-        "the journey is not declared in locale #{manifest.locale} (it declares #{Enum.join(ir["locales"], ", ")})",
-      manifest.declaration_hash != hash &&
-        "the run proves declaration #{short(manifest.declaration_hash)}, but the journey is now " <>
-          "#{short(hash)}; run it again",
-      manifest.version != ir["version"] &&
-        "the run is of version #{manifest.version}, but the journey is at version #{ir["version"]}",
-      manifest.status != :passed && "the run #{manifest.status}",
-      manifest.retries > 0 &&
-        "the run needed #{manifest.retries} retr#{if manifest.retries == 1, do: "y", else: "ies"}; " <>
-          "only a pass on the first attempt is approvable",
-      (lock.browser != nil and build(manifest) != lock.browser) &&
-        "the run is from #{describe(build(manifest))}, but the lock pins #{describe(lock.browser)}"
-    ]
-    |> Enum.filter(&is_binary/1)
+    locale_problems(manifest, ir) ++
+      declaration_problems(manifest, ir, hash) ++
+      Enum.filter(
+        [
+          manifest.status != :passed && "the run #{manifest.status}",
+          manifest.retries > 0 &&
+            "the run needed #{manifest.retries} retr#{if manifest.retries == 1, do: "y", else: "ies"}; " <>
+              "only a pass on the first attempt is approvable",
+          (lock.browser != nil and build(manifest) != lock.browser) &&
+            "the run is from #{describe(build(manifest))}, but the lock pins #{describe(lock.browser)}"
+        ],
+        &is_binary/1
+      )
+  end
+
+  @doc """
+  Why `manifest` is not a run of the journey declared as `ir` with hash `hash`: it
+  ran another declaration or version, so its steps cannot be checked against
+  `ir`. `[]` when it ran this one.
+  """
+  @spec declaration_problems(Manifest.t(), map(), String.t()) :: [String.t()]
+  def declaration_problems(manifest, ir, hash) do
+    Enum.filter(
+      [
+        manifest.declaration_hash != hash &&
+          "the run proves declaration #{short(manifest.declaration_hash)}, but the journey is now " <>
+            "#{short(hash)}; run it again",
+        manifest.version != ir["version"] &&
+          "the run is of version #{manifest.version}, but the journey is at version #{ir["version"]}"
+      ],
+      &is_binary/1
+    )
+  end
+
+  @doc "Why `manifest` is not in a locale the journey declared as `ir` declares. `[]` when it is."
+  @spec locale_problems(Manifest.t(), map()) :: [String.t()]
+  def locale_problems(manifest, ir) do
+    if manifest.locale in ir["locales"],
+      do: [],
+      else: [
+        "the journey is not declared in locale #{manifest.locale} (it declares #{Enum.join(ir["locales"], ", ")})"
+      ]
   end
 
   defp steps_problems(manifest, ir, dir) do
@@ -287,11 +313,21 @@ defmodule AshJourneys.Approval do
 
     sequence ++
       Enum.flat_map(manifest.steps, fn step ->
-        if ir_step = steps[step.name], do: step_problems(step, ir_step, dir), else: []
+        if ir_step = steps[step.name],
+          do: Enum.map(step_problems(step, ir_step, dir), &"step #{step.name} #{&1}"),
+          else: []
       end)
   end
 
-  defp step_problems(%Step{name: name} = step, ir_step, dir) do
+  @doc """
+  Every reason the recorded `step`, whose figures are in `dir`, is not a measured
+  pass of `ir_step`, its declaration in the journey's IR: not passed, retried, run
+  as another persona, no cursor window, an expected trace not recorded, or a
+  declared figure missing, unsettled, unmeasured or not the file it names.
+  Unprefixed; `[]` when it is.
+  """
+  @spec step_problems(Step.t(), map(), Path.t()) :: [String.t()]
+  def step_problems(%Step{} = step, ir_step, dir) do
     traced? =
       Enum.any?(
         ir_step["body"],
@@ -311,7 +347,7 @@ defmodule AshJourneys.Approval do
       ]
       |> Enum.filter(&is_binary/1)
 
-    Enum.map(problems ++ figures_problems(step, ir_step, dir), &"step #{name} #{&1}")
+    problems ++ figures_problems(step, ir_step, dir)
   end
 
   defp figures_problems(step, ir_step, dir) do

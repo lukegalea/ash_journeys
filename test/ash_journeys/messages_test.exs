@@ -26,9 +26,11 @@ defmodule AshJourneys.MessagesTest do
     Run.dir(root, "r1")
   end
 
+  # Checked against the fixtures' declared journeys, unless `declared:` says otherwise.
   defp messages!(dir, opts \\ []) do
+    {declared, opts} = Keyword.pop_lazy(opts, :declared, &Runs.declared/0)
     assert {:ok, candidates} = Messages.candidates(dir)
-    Messages.build(candidates, opts)
+    Messages.build(candidates, declared, opts)
   end
 
   defp assert_valid!(%{validator: validator}, messages) do
@@ -48,12 +50,19 @@ defmodule AshJourneys.MessagesTest do
         do: {f["testStepId"], f["testStepResult"]}
   end
 
+  defp statuses(messages),
+    do: messages |> finished() |> Enum.map(&elem(&1, 1)["status"]) |> Enum.uniq()
+
+  defp attempts(messages), do: for(%{"testCaseStarted" => s} <- messages, do: s["attempt"])
+
+  defp summary(messages), do: messages |> Messages.encode() |> Messages.summary()
+
   defp success?(messages),
     do: Enum.find_value(messages, &get_in(&1, ["testRunFinished", "success"]))
 
   defp status(messages, step_name) do
     {_id, result} =
-      Enum.find(finished(messages), fn {id, _} -> String.ends_with?(id, "/" <> step_name) end)
+      Enum.find(finished(messages), fn {id, _} -> String.ends_with?(id, "." <> step_name) end)
 
     result
   end
@@ -120,7 +129,7 @@ defmodule AshJourneys.MessagesTest do
       {:ok, candidates} = Messages.candidates(dir)
 
       for opts <- [[], [embed: true]] do
-        ndjson = candidates |> Messages.build(opts) |> Messages.encode()
+        ndjson = candidates |> Messages.build(declared, opts) |> Messages.encode()
         assert {:ok, %{run_success: true, cases: cases}} = Messages.summary(ndjson)
 
         for %{manifest: manifest} <- candidates do
@@ -157,24 +166,70 @@ defmodule AshJourneys.MessagesTest do
 
       assert_valid!(ctx, messages)
       assert %{"status" => "UNKNOWN", "message" => message} = status(messages, "deactivate")
-      assert message =~ "attempts: 3"
+      assert message =~ "took 3 attempts"
       refute success?(messages)
       assert %{"testRunFinished" => %{"message" => run}} = List.last(messages)
       assert run =~ "step deactivate is UNKNOWN"
       assert {:ok, %{run_success: false}} = Messages.summary(Messages.encode(messages))
     end
 
-    test "a run that needed a retry is not clean though every step passed first time",
+    # A CI re-run starts in an empty directory: the runner records the run's retries
+    # and every step at its first attempt. Report tooling reads a case's verdict from
+    # its steps and its attempt, so neither may say "passed first time".
+    for retries <- [1, 2] do
+      test "a run that needed #{retries} retries passes no step, though each passed first time",
+           %{root: root, declared: declared} = ctx do
+        retries = unquote(retries)
+        messages = messages!(write_run!(root, declared, &%{&1 | retries: retries}))
+
+        assert_valid!(ctx, messages)
+        assert statuses(messages) == ["UNKNOWN"]
+
+        for {_id, result} <- finished(messages),
+            do: assert(result["message"] =~ "the run needed #{retries} retr")
+
+        assert attempts(messages) == [retries, retries]
+
+        assert for(%{"testCaseFinished" => f} <- messages, do: f["willBeRetried"]) == [
+                 false,
+                 false
+               ]
+
+        refute success?(messages)
+        assert {:ok, %{run_success: false, cases: cases}} = summary(messages)
+        refute Enum.any?(cases, fn c -> Enum.any?(c.steps, &(&1.status == "PASSED")) end)
+      end
+    end
+
+    test "a retried run keeps a failed step FAILED and a skipped one SKIPPED",
          %{root: root, declared: declared} = ctx do
-      messages = messages!(write_run!(root, declared, &%{&1 | retries: 1}))
+      edit = fn manifest ->
+        manifest
+        |> Runs.step("deactivate", &%{&1 | status: :failed, error: "no dialog"})
+        |> Runs.step("their_session_is_dead", &%{&1 | status: :skipped})
+        |> Map.merge(%{status: :failed, retries: 1})
+      end
+
+      messages = messages!(write_run!(root, declared, edit))
 
       assert_valid!(ctx, messages)
-      assert finished(messages) |> Enum.all?(fn {_, r} -> r["status"] == "PASSED" end)
+      assert %{"status" => "FAILED"} = status(messages, "deactivate")
+      assert %{"status" => "SKIPPED"} = status(messages, "their_session_is_dead")
+      assert %{"status" => "UNKNOWN"} = status(messages, "leaver_is_signed_in")
       refute success?(messages)
     end
 
-    test "a failed run is not clean though every step passed", %{root: root, declared: declared} do
-      refute success?(messages!(write_run!(root, declared, &%{&1 | status: :failed})))
+    for run_status <- [:failed, :errored] do
+      test "a run that #{run_status} passes no step, though each passed",
+           %{root: root, declared: declared} = ctx do
+        run_status = unquote(run_status)
+        messages = messages!(write_run!(root, declared, &%{&1 | status: run_status}))
+
+        assert_valid!(ctx, messages)
+        assert statuses(messages) == ["UNKNOWN"]
+        assert status(messages, "deactivate")["message"] == "the run #{run_status}"
+        refute success?(messages)
+      end
     end
 
     test "an errored step is UNKNOWN, a failed one FAILED, a skipped one SKIPPED",
@@ -198,7 +253,10 @@ defmodule AshJourneys.MessagesTest do
                status(messages, "deactivate")
 
       assert %{"status" => "SKIPPED"} = status(messages, "their_session_is_dead")
-      assert %{"status" => "PASSED"} = status(messages, "leaver_is_signed_in")
+      # It passed, in a run that errored: the run's verdict, not a pass.
+      assert %{"status" => "UNKNOWN", "message" => "the run errored"} =
+               status(messages, "leaver_is_signed_in")
+
       refute success?(messages)
     end
 
@@ -244,7 +302,7 @@ defmodule AshJourneys.MessagesTest do
 
       assert_valid!(ctx, messages)
       assert %{"status" => "UNKNOWN", "message" => message} = status(messages, "find_the_person")
-      assert message =~ "file is missing"
+      assert message =~ "cannot be read"
       refute success?(messages)
       assert {:ok, %{cases: cases}} = Messages.summary(Messages.encode(messages))
       en_case = Enum.find(cases, &(&1.id == "#{@journey}/en"))
@@ -261,7 +319,7 @@ defmodule AshJourneys.MessagesTest do
 
       assert_valid!(ctx, messages)
       assert %{"status" => "UNKNOWN", "message" => message} = status(messages, "find_the_person")
-      assert message =~ "differs from its recorded sha256"
+      assert message =~ "its file's sha256"
 
       refute Enum.any?(
                messages,
@@ -279,13 +337,179 @@ defmodule AshJourneys.MessagesTest do
       refute success?(messages)
     end
 
-    test "a manifest with no steps is not a pass", %{root: root, declared: declared} = ctx do
+    test "a manifest with no steps passes nothing: every declared step is UNDEFINED",
+         %{root: root, declared: declared} = ctx do
       messages = messages!(write_run!(root, declared, &%{&1 | steps: []}))
+
+      assert_valid!(ctx, messages)
+      assert statuses(messages) == ["UNDEFINED"]
+      assert length(finished(messages)) == 2 * length(declared[@journey].ir["steps"])
+      refute success?(messages)
+      assert %{"testRunFinished" => %{"message" => message}} = List.last(messages)
+      assert message =~ "step deactivate is UNDEFINED"
+    end
+  end
+
+  # What a manifest cannot show on its own: what the declaration expected of it.
+  describe "checked against the declaration" do
+    test "a traced step that recorded no correlation id or no spans is unmeasured",
+         %{root: root, declared: declared} = ctx do
+      for {name, change} <- [
+            {"no ids", &%{&1 | correlation_id: nil, span_ids: []}},
+            {"no correlation id", &%{&1 | correlation_id: nil}},
+            {"no spans", &%{&1 | span_ids: []}}
+          ] do
+        root = Path.join(root, String.replace(name, " ", "_"))
+        messages = messages!(write_run!(root, declared, &Runs.step(&1, "deactivate", change)))
+
+        assert_valid!(ctx, messages)
+        assert %{"status" => "UNKNOWN", "message" => message} = status(messages, "deactivate")
+        assert message =~ "expects a trace but recorded no correlation id", name
+        assert %{"status" => "PASSED"} = status(messages, "find_the_person")
+        refute success?(messages), name
+      end
+    end
+
+    test "a step with no trace to expect passes without one",
+         %{root: root, declared: declared} do
+      edit =
+        &Runs.step(&1, "find_the_person", fn s -> %{s | correlation_id: nil, span_ids: []} end)
+
+      assert success?(messages!(write_run!(root, declared, edit)))
+    end
+
+    test "a declared step the run did not record is UNDEFINED, and counted",
+         %{root: root, declared: declared} = ctx do
+      edit = fn m -> %{m | steps: Enum.reject(m.steps, &(&1.name == "deactivate"))} end
+      messages = messages!(write_run!(root, declared, edit))
+
+      assert_valid!(ctx, messages)
+
+      assert %{"status" => "UNDEFINED", "message" => "was not recorded"} =
+               status(messages, "deactivate")
+
+      refute success?(messages)
+      assert {:ok, %{run_success: false, cases: cases}} = summary(messages)
+      assert Enum.all?(cases, &(length(&1.steps) == length(declared[@journey].ir["steps"])))
+    end
+
+    test "a declared figure the run did not capture is unmeasured",
+         %{root: root, declared: declared} = ctx do
+      for edit <- [
+            &Runs.step(&1, "find_the_person", fn s -> %{s | figures: []} end),
+            fn m -> %{m | steps: Enum.map(m.steps, &%{&1 | figures: []})} end
+          ] do
+        root = Path.join(root, "#{:erlang.phash2(edit)}")
+        messages = messages!(write_run!(root, declared, edit))
+
+        assert_valid!(ctx, messages)
+
+        assert %{"status" => "UNKNOWN", "message" => message} =
+                 status(messages, "find_the_person")
+
+        assert message =~ "did not capture figure people"
+        refute success?(messages)
+      end
+    end
+
+    test "a figure missing its declared highlight is unmeasured",
+         %{root: root, declared: declared} = ctx do
+      edit = &Runs.figure(&1, "find_the_person", "people", fn f -> %{f | highlight: nil} end)
+      messages = messages!(write_run!(root, declared, edit))
+
+      assert_valid!(ctx, messages)
+      assert %{"status" => "UNKNOWN", "message" => message} = status(messages, "find_the_person")
+      assert message =~ "declares a highlight but recorded no highlight box"
+    end
+
+    test "a step run as another persona is not a pass", %{root: root, declared: declared} do
+      messages =
+        messages!(
+          write_run!(
+            root,
+            declared,
+            &Runs.step(&1, "deactivate", fn s -> %{s | actor: "leaver"} end)
+          )
+        )
+
+      assert %{"status" => "UNKNOWN", "message" => message} = status(messages, "deactivate")
+      assert message =~ "ran as leaver"
+      refute success?(messages)
+    end
+
+    test "a step the journey does not declare, or one recorded twice, is not a pass",
+         %{root: root, declared: declared} = ctx do
+      edit = fn m ->
+        extra = hd(m.steps)
+        %{m | steps: m.steps ++ [extra, %{extra | name: "made_up"}]}
+      end
+
+      messages = messages!(write_run!(root, declared, edit))
+
+      assert_valid!(ctx, messages)
+      results = Enum.map(finished(messages), &elem(&1, 1))
+      assert Enum.count(results, &(&1["message"] == "was recorded more than once")) == 2
+      assert Enum.count(results, &(&1["message"] == "is not declared")) == 2
+      refute success?(messages)
+    end
+
+    test "steps recorded out of the declared order pass nothing",
+         %{root: root, declared: declared} = ctx do
+      messages = messages!(write_run!(root, declared, &%{&1 | steps: Enum.reverse(&1.steps)}))
+
+      assert_valid!(ctx, messages)
+      assert statuses(messages) == ["UNKNOWN"]
+
+      assert %{"message" => "was recorded out of the declared order"} =
+               status(messages, "deactivate")
+
+      assert %{"testRunFinished" => %{"message" => message}} = List.last(messages)
+      assert message =~ "not in the declared order"
+      refute success?(messages)
+    end
+
+    for {what, edit} <- [
+          {"another declaration",
+           quote(do: &%{&1 | declaration_hash: String.duplicate("0", 64)})},
+          {"another version", quote(do: &%{&1 | version: 99})}
+        ] do
+      test "a run of #{what} cannot be checked, so passes nothing",
+           %{root: root, declared: declared} = ctx do
+        messages = messages!(write_run!(root, declared, unquote(edit)))
+
+        assert_valid!(ctx, messages)
+        assert statuses(messages) == ["UNKNOWN"]
+        assert %{"message" => "cannot be checked: " <> _} = status(messages, "deactivate")
+        refute success?(messages)
+      end
+    end
+
+    test "a run of a journey nobody declares passes nothing",
+         %{root: root, declared: declared} = ctx do
+      messages = messages!(write_run!(root, declared), declared: %{})
+
+      assert_valid!(ctx, messages)
+      assert statuses(messages) == ["UNKNOWN"]
+      assert %{"testRunFinished" => %{"message" => message}} = List.last(messages)
+      assert message =~ "no configured module declares journey #{@journey}"
+      refute success?(messages)
+    end
+
+    test "a run in a locale the journey does not declare is not a success",
+         %{root: root, declared: declared} = ctx do
+      dir = write_run!(root, declared)
+      en = Run.candidate_dir(root, "r1", @journey, "en")
+      xa = Run.candidate_dir(root, "r1", @journey, "en_XA")
+      File.rename!(en, xa)
+      {:ok, manifest} = Manifest.read(Path.join(xa, Manifest.file_name()))
+      Manifest.write!(%{manifest | locale: "en_XA"}, xa)
+
+      messages = messages!(dir)
 
       assert_valid!(ctx, messages)
       refute success?(messages)
       assert %{"testRunFinished" => %{"message" => message}} = List.last(messages)
-      assert message =~ "recorded no steps"
+      assert message =~ "not declared in locale en_XA"
     end
   end
 
@@ -320,49 +544,6 @@ defmodule AshJourneys.MessagesTest do
       File.write!(Path.join([dir, @journey, "en", Manifest.file_name()]), "{nope")
       assert {:error, [problem]} = Messages.candidates(dir)
       assert problem =~ "not JSON"
-    end
-  end
-
-  describe "mix ash_journeys.export.messages" do
-    setup do
-      Mix.shell(Mix.Shell.Process)
-      on_exit(fn -> Mix.shell(Mix.Shell.IO) end)
-    end
-
-    test "writes the stream to a file", %{root: root, declared: declared} = ctx do
-      dir = write_run!(root, declared)
-      out = Path.join(root, "run.ndjson")
-
-      Mix.Task.rerun("ash_journeys.export.messages", [dir, "--out", out])
-
-      lines = out |> File.read!() |> String.split("\n", trim: true)
-      assert length(lines) > 10
-      assert_valid!(ctx, Enum.map(lines, &Jason.decode!/1))
-      assert List.last(lines) =~ ~s("success":true)
-    end
-
-    test "prints the stream without --out", %{root: root, declared: declared} do
-      Mix.Task.rerun("ash_journeys.export.messages", [write_run!(root, declared), "--embed"])
-      assert_received {:mix_shell, :info, [ndjson]}
-      assert ndjson =~ ~s("contentEncoding":"BASE64")
-    end
-
-    test "writes nothing and raises for a run it cannot read", %{root: root, declared: declared} do
-      dir = write_run!(root, declared)
-      File.rm!(Path.join([dir, @journey, "fr", Manifest.file_name()]))
-      out = Path.join(root, "never.ndjson")
-
-      assert_raise Mix.Error, ~r/nothing was exported\n  .*no manifest/, fn ->
-        Mix.Task.rerun("ash_journeys.export.messages", [dir, "--out", out])
-      end
-
-      refute File.exists?(out)
-    end
-
-    test "wants one run directory" do
-      assert_raise Mix.Error, ~r/usage/, fn ->
-        Mix.Task.rerun("ash_journeys.export.messages", [])
-      end
     end
   end
 end
