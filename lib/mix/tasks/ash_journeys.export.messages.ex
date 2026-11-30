@@ -5,8 +5,10 @@ defmodule Mix.Tasks.AshJourneys.Export.Messages do
 
   Writes the run in `RUN_DIR` (`tmp/journeys/runs/<run-id>`) as one Cucumber Messages
   NDJSON stream (`AshJourneys.Messages`), to standard output or `--out`. It is a
-  projection of the run's manifests: a step is `PASSED` only when it passed on its
-  first attempt and everything it recorded was measured.
+  projection of the run's manifests, checked against the journeys configured in
+  `config :ash_journeys, journeys: [...]`: a step is `PASSED` only when the run passed
+  with no retry and the step is a measured first-attempt pass of its declaration. A
+  declared step the run did not record is `UNDEFINED`.
 
   A run directory that does not exist, holds no journeys, or holds a missing,
   malformed or misfiled manifest exports nothing and stops the task with every
@@ -27,9 +29,14 @@ defmodule Mix.Tasks.AshJourneys.Export.Messages do
     if length(rest) != 1 or invalid != [],
       do: Mix.raise("usage: mix ash_journeys.export.messages RUN_DIR [--out FILE] [--embed]")
 
+    declared = Mix.AshJourneys.declared!()
+
     case Messages.candidates(hd(rest)) do
       {:ok, candidates} ->
-        ndjson = candidates |> Messages.build(embed: opts[:embed] == true) |> Messages.encode()
+        ndjson =
+          candidates
+          |> Messages.build(declared, embed: opts[:embed] == true)
+          |> Messages.encode()
 
         case opts[:out] do
           nil -> Mix.shell().info(String.trim_trailing(ndjson))

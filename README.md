@@ -182,13 +182,20 @@ approved file byte for byte.
 [Cucumber Messages](https://github.com/cucumber/messages) NDJSON stream (to standard
 output, or to `--out FILE`), so report tooling that reads that protocol can read it.
 Figures are attachments by sha256 and media type, referenced by their `file:` URL
-unless `--embed` carries the bytes. It is a projection of the run's manifests and
-reads nothing else:
+unless `--embed` carries the bytes. It is a projection of the run's manifests,
+checked against the configured journeys:
 
-- a step is `PASSED` only when it passed on its first attempt and everything it
-  recorded was measured; a retried, errored or unmeasured step is `UNKNOWN`, and says why;
-- `testRunFinished.success` is true only when every manifest passed with no retry and
-  every step is `PASSED`;
+- a step is `PASSED` only when the run passed with no retry and the step is a
+  measured first-attempt pass of its declaration (the persona, cursor window, expected
+  trace and declared figures that approval checks); a retried, errored or unmeasured
+  step is `UNKNOWN`, and says why;
+- a run that needed a retry passes no step, and its test case's `attempt` is the
+  run's retries;
+- a declared step the run did not record is `UNDEFINED`;
+- a run of another declaration, or of a journey no configured module declares,
+  passes no step, since nothing can check it;
+- `testRunFinished.success` is true only when every manifest passed with no retry, in
+  a declared locale, and every step is `PASSED`;
 - a manifest records no clock, so timestamps are the epoch and durations zero;
 - a missing, malformed or misfiled manifest exports nothing and fails the task.
 
