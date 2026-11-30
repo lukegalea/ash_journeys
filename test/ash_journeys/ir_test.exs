@@ -153,6 +153,30 @@ defmodule AshJourneys.IrTest do
     assert hash_of(@journey) == hash_of(@journey)
   end
 
+  test "no fixture journey's hash changes" do
+    # Pinned: approved runs prove these hashes, so adding to the DSL must leave every
+    # existing declaration's IR, and so its hash, as it is.
+    pinned = %{
+      {Offboarding, :revoke_a_leavers_access} =>
+        "4b5c68a24f4163115c3c6042899f82d346df2419ed2e0aa3a8406ffc9f460ed4",
+      {Offboarding, :remove_a_person} =>
+        "198e5f42dd483933e4fa56272a11dc3f2a5d8b70ffcd87a0ce1a99b2e36a5151",
+      {AshJourneys.Test.RegionalOffboarding, :revoke_a_leavers_access} =>
+        "4b5c68a24f4163115c3c6042899f82d346df2419ed2e0aa3a8406ffc9f460ed4",
+      {AshJourneys.Test.UnmappedRegionalOffboarding, :revoke_a_leavers_access} =>
+        "4b5c68a24f4163115c3c6042899f82d346df2419ed2e0aa3a8406ffc9f460ed4"
+    }
+
+    modules = pinned |> Map.keys() |> Enum.map(&elem(&1, 0)) |> Enum.uniq()
+
+    hashes =
+      for module <- modules, journey <- Info.journeys(module), into: %{} do
+        {{module, journey.name}, Info.hash(module, journey.name)}
+      end
+
+    assert hashes == pinned
+  end
+
   test "the hash does not depend on how the declaration is spelled or where it lives" do
     assert hash_of(@respelled) == hash_of(@journey)
   end
