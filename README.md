@@ -196,11 +196,25 @@ checked against the configured journeys:
   passes no step, since nothing can check it;
 - `testRunFinished.success` is true only when every manifest passed with no retry, in
   a declared locale, and every step is `PASSED`;
+- each test case ends with an evidence check, an `AFTER_TEST_CASE` hook step that
+  passes only when the case counts towards `testRunFinished.success` and otherwise
+  fails with the reasons. Report tooling judges a case by its most severe step and
+  ranks `UNKNOWN` below `PASSED`, so without it a case of passed steps and one
+  unmeasured step would read as a pass;
 - a manifest records no clock, so timestamps are the epoch and durations zero;
 - a missing, malformed or misfiled manifest exports nothing and fails the task.
 
+Each journey and locale has a `source` and its `gherkinDocument`, and its pickle names
+the scenario and steps it comes from, so tooling that resolves a pickle through its
+document can read the stream. The source uses Gherkin's English keywords and `*`
+steps with no `# language:` header, whatever the run's locale; the locale is the
+pickle's `language`.
+
 Every message is validated in tests against the published JSON schema, vendored at
-`test/fixtures/cucumber_messages/` with its version and licence (MIT).
+`test/fixtures/cucumber_messages/` with its version and licence (MIT). Tests tagged
+`:cucumber_js` also read exported streams with `@cucumber/gherkin`, `@cucumber/query`
+and `@cucumber/junit-xml-formatter` (pinned in `test/cucumber_js/`); they need node and
+`npm ci --prefix test/cucumber_js`, and CI always runs them.
 
 ## Prior art
 

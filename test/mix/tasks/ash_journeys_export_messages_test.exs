@@ -42,8 +42,18 @@ defmodule Mix.Tasks.AshJourneysExportMessagesTest do
     out |> File.read!() |> String.split("\n", trim: true) |> Enum.map(&Jason.decode!/1)
   end
 
-  defp step_statuses(messages),
-    do: Enum.uniq(for %{"testStepFinished" => f} <- messages, do: f["testStepResult"]["status"])
+  defp step_statuses(messages) do
+    Enum.uniq(
+      for %{"testStepFinished" => %{"testStepId" => "step:" <> _} = f} <- messages,
+          do: f["testStepResult"]["status"]
+    )
+  end
+
+  # Each case's evidence check status: what a reader concludes of the case.
+  defp checks(messages) do
+    for %{"testStepFinished" => %{"testStepId" => "check:" <> _} = f} <- messages,
+        do: f["testStepResult"]["status"]
+  end
 
   defp success(messages) do
     assert [success] = for(%{"testRunFinished" => f} <- messages, do: f["success"])
@@ -56,6 +66,7 @@ defmodule Mix.Tasks.AshJourneysExportMessagesTest do
     assert length(messages) > 10
     for message <- messages, do: assert({:ok, _} = JSV.validate(message, validator))
     assert step_statuses(messages) == ["PASSED"]
+    assert checks(messages) == ["PASSED", "PASSED"]
     assert success(messages) == true
   end
 
@@ -64,6 +75,7 @@ defmodule Mix.Tasks.AshJourneysExportMessagesTest do
 
     assert step_statuses(messages) == ["UNKNOWN"]
     assert for(%{"testCaseStarted" => s} <- messages, do: s["attempt"]) == [1, 1]
+    assert checks(messages) == ["FAILED", "FAILED"]
     assert success(messages) == false
   end
 
@@ -72,6 +84,7 @@ defmodule Mix.Tasks.AshJourneysExportMessagesTest do
     messages = export!(write_run!(root, declared, edit), root)
 
     assert "UNKNOWN" in step_statuses(messages)
+    assert checks(messages) == ["FAILED", "FAILED"]
     assert success(messages) == false
   end
 
@@ -81,6 +94,7 @@ defmodule Mix.Tasks.AshJourneysExportMessagesTest do
     messages = export!(write_run!(root, declared), root)
 
     assert step_statuses(messages) == ["UNKNOWN"]
+    assert checks(messages) == ["FAILED", "FAILED"]
     assert success(messages) == false
   end
 
