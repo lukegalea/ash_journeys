@@ -20,3 +20,9 @@ msgstr "Essentiel"
 
 msgid "All teams"
 msgstr "Toutes les équipes"
+
+msgid "Staff"
+msgstr "Personnel"
+
+msgid "Suspend"
+msgstr "Suspendre"

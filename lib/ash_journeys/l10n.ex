@@ -36,6 +36,13 @@ defmodule AshJourneys.L10n do
   def domain, do: @domain
 
   @doc """
+  The locale journeys' msgids are written in: Gettext's default locale
+  (`config :gettext, :default_locale`, `"en"` when unset).
+  """
+  @spec source_locale() :: String.t()
+  def source_locale, do: to_string(Application.get_env(:gettext, :default_locale, "en"))
+
+  @doc """
   Every msgid the `declared` journeys (`AshJourneys.Lock.declared/1`) say, with the
   source files of the modules that declare them.
   """
@@ -262,6 +269,50 @@ defmodule AshJourneys.L10n do
         case resolve.() do
           {:ok, text} -> {{key, text}, problems}
           {:error, more} -> {nil, problems ++ more}
+        end
+      end)
+
+    if problems == [], do: {:ok, Map.new(pairs)}, else: {:error, Enum.uniq(problems)}
+  end
+
+  @doc """
+  The prose of journey `journey` in `locale`, keyed as `texts/3` keys it: the title,
+  goal and outcome, and each `say` and `note`. A `say`'s `ui/1` labels are filled in
+  from `labels` (`"<step>.ui.<name>"`, as a run records them) instead of resolved,
+  so a run's prose can be compared with what `locale` says around the labels the run
+  showed. A label `labels` does not give is an error.
+  """
+  @spec prose(%{module: module(), ir: map()}, String.t(), %{String.t() => String.t()}) ::
+          {:ok, %{String.t() => String.t()}} | {:error, [String.t()]}
+  def prose(%{module: module, ir: ir}, locale, labels) do
+    backend = Info.gettext(module)
+    locale = Info.gettext_locale(module, locale)
+
+    header = for key <- ~w(title goal outcome), ir[key] != nil, do: {key, ir[key], []}
+
+    steps =
+      for step <- ir["steps"], {item, n} <- Enum.with_index(step["narration"], 1) do
+        names = item |> Map.get("bindings", %{}) |> Map.keys()
+        label_keys = for name <- names, do: {name, "#{step["name"]}.ui.#{name}"}
+        {"#{step["name"]}.narration.#{n}", item["text"], label_keys}
+      end
+
+    {pairs, problems} =
+      Enum.map_reduce(header ++ steps, [], fn {key, msgid, label_keys}, problems ->
+        case for({_name, label} <- label_keys, not is_binary(labels[label]), do: label) do
+          [] ->
+            bindings =
+              Map.new(label_keys, fn {name, label} ->
+                {String.to_existing_atom(name), labels[label]}
+              end)
+
+            case text(backend, msgid, bindings, locale) do
+              {:ok, text} -> {{key, text}, problems}
+              {:error, more} -> {nil, problems ++ more}
+            end
+
+          missing ->
+            {nil, problems ++ Enum.map(missing, &"label #{&1} was not given")}
         end
       end)
 

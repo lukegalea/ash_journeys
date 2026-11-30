@@ -4,11 +4,15 @@ defmodule AshJourneys.Test.JourneySource do
   journey and find the line each declaration is on.
   """
 
-  @doc "The source of a journeys module named `module` holding `journeys`."
+  @doc """
+  The source of a journeys module named `module` holding `journeys`; `gettext:` names
+  its Gettext backend.
+  """
   @spec module(module(), String.t(), keyword()) :: String.t()
   def module(module, journeys, opts \\ []) do
     surfaces = Keyword.get(opts, :surfaces, "AshJourneys.Test.Surfaces")
     processes = Keyword.get(opts, :processes, "AshJourneys.Test.Processes")
+    gettext = if backend = opts[:gettext], do: ",\n    gettext: #{inspect(backend)}", else: ""
 
     """
     defmodule #{inspect(module)} do
@@ -16,7 +20,7 @@ defmodule AshJourneys.Test.JourneySource do
         surfaces: #{surfaces},
         personas: AshJourneys.Test.Personas,
         world: AshJourneys.Test.World,
-        processes: #{processes}
+        processes: #{processes}#{gettext}
 
     #{journeys}
     end

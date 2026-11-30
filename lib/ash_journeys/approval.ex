@@ -25,7 +25,13 @@ defmodule AshJourneys.Approval do
     * it ran on the browser build the lock pins (`AshJourneys.Lock`);
     * the texts it recorded (`AshJourneys.Manifest`'s `texts`) are what the
       journey's text and labels resolve to now (`AshJourneys.L10n.texts/3`), so
-      no page names a label its figures do not show.
+      no page names a label its figures do not show;
+    * in a locale other than the one the msgids are written in
+      (`AshJourneys.L10n.source_locale/0`), its texts are in its own language: no
+      prose text (title, goal, outcome, a `say` or `note`) is what the source
+      language says there, around the labels the run showed, and not every `ui/1`
+      label is the source language's. A text the run did not record, or a source
+      text that does not resolve, leaves its language unmeasured.
 
   A candidate missing any of these is refused, with every reason. Nothing that was
   not measured counts as passing.
@@ -43,7 +49,7 @@ defmodule AshJourneys.Approval do
   mixes figures from two runs, and never records a hash its files do not have.
   """
 
-  alias AshJourneys.{CiJob, Json, L10n, Lock, Manifest, Raster, Run}
+  alias AshJourneys.{CiJob, Info, Json, L10n, Lock, Manifest, Raster, Run}
   alias AshJourneys.Manifest.{Figure, Step}
 
   @typedoc "How a figure compares with the approved run's."
@@ -241,8 +247,8 @@ defmodule AshJourneys.Approval do
   prefixed with its journey and locale. `[]` when it can.
 
   `opts[:manifest_opts]` are the `AshA2ui.Manifest` options the surfaces render
-  with, for the text check. `texts: false` leaves the text check out, for a
-  caller that makes it itself.
+  with, for the text checks. `texts: false` leaves the text checks (the texts are
+  current, and in the run's language) out, for a caller that makes its own.
   """
   @spec check(Run.candidate(), Lock.declared(), Lock.t(), keyword()) :: [String.t()]
   def check(%{journey: journey, locale: locale} = candidate, declared, lock, opts \\ []) do
@@ -272,9 +278,13 @@ defmodule AshJourneys.Approval do
         ["no configured module declares journey #{manifest.journey}"]
 
       %{ir: ir, hash: hash} = journey ->
+        manifest_opts = Keyword.get(opts, :manifest_opts, [])
+
         texts =
           if Keyword.get(opts, :texts, true) and manifest.locale in ir["locales"],
-            do: texts_problems(manifest, journey, Keyword.get(opts, :manifest_opts, [])),
+            do:
+              texts_problems(manifest, journey, manifest_opts) ++
+                language_problems(manifest, journey, manifest_opts),
             else: []
 
         run_problems(manifest, ir, hash, lock) ++ steps_problems(manifest, ir, dir) ++ texts
@@ -303,6 +313,59 @@ defmodule AshJourneys.Approval do
         Enum.map(problems, &("text does not resolve: " <> &1))
     end
   end
+
+  # A run outside the source locale whose prose reads as the source language says it
+  # (around the labels the run showed), or whose every ui/1 label is the source
+  # language's, was not run in its locale. A text it did not record, or a source text
+  # that does not resolve, is a problem: its language was not measured.
+  defp language_problems(%Manifest{locale: locale, texts: recorded}, journey, manifest_opts) do
+    source = L10n.source_locale()
+
+    if Info.gettext_locale(journey.module, locale) ==
+         Info.gettext_locale(journey.module, source) do
+      []
+    else
+      with {:ok, source_texts} <- L10n.texts(journey, source, manifest_opts),
+           [] <- unrecorded(source_texts, recorded),
+           {:ok, prose} <- L10n.prose(journey, source, recorded) do
+        same_prose =
+          for {key, text} <- Enum.sort(prose), recorded[key] == text do
+            "text #{key} is #{inspect(text)}, as #{source} says it; " <>
+              "a run in #{locale} records its text in #{locale}"
+          end
+
+        labels = for {key, text} <- Enum.sort(source_texts), label?(key), do: {key, text}
+
+        same_labels =
+          if labels != [] and Enum.all?(labels, fn {key, text} -> recorded[key] == text end),
+            do: [
+              "every ui label is as #{source} labels it " <>
+                "(#{Enum.map_join(labels, ", ", fn {key, text} -> "#{key} #{inspect(text)}" end)}); " <>
+                "a run in #{locale} records its labels in #{locale}"
+            ],
+            else: []
+
+        same_prose ++ same_labels
+      else
+        [_ | _] = unrecorded ->
+          unrecorded
+
+        {:error, problems} ->
+          Enum.map(
+            problems,
+            &"its #{source} text does not resolve, so its language was not measured: #{&1}"
+          )
+      end
+    end
+  end
+
+  defp unrecorded(source_texts, recorded) do
+    for {key, _text} <- Enum.sort(source_texts), not is_binary(recorded[key]) do
+      "text #{key} was not recorded, so its language was not measured"
+    end
+  end
+
+  defp label?(key), do: match?([_step, "ui", _name], String.split(key, "."))
 
   defp run_problems(manifest, ir, hash, lock) do
     locale_problems(manifest, ir) ++
