@@ -119,6 +119,7 @@ defmodule AshJourneys.Manifest do
     step
     |> step_fields()
     |> then(&if(step.bound == %{}, do: &1, else: Map.put(&1, "bound", step.bound)))
+    |> then(&if(step.tasks == [], do: &1, else: Map.put(&1, "tasks", stringify(step.tasks))))
   end
 
   defp step_fields(%Step{} = step) do
@@ -259,18 +260,39 @@ defmodule AshJourneys.Manifest do
     )
   end
 
-  # `bound` is optional: a step that binds nothing does not record it.
+  # `bound` and `tasks` are optional: a step that binds nothing, or expects no
+  # task, does not record them.
   defp step(map, path) do
     {bound, bound_problems} =
-      case Map.fetch(map, "bound") do
-        {:ok, value} -> Json.object(&bound/2).(value, "#{path}.bound")
-        :error -> {%{}, []}
-      end
+      optional(map, "bound", %{}, Json.object(&bound/2), path)
 
-    case step_record(Map.delete(map, "bound"), path) do
-      {%Step{} = step, []} when bound_problems == [] -> {%{step | bound: bound}, []}
-      {_step, problems} -> {nil, problems ++ bound_problems}
+    {tasks, task_problems} =
+      optional(map, "tasks", [], Json.list(Json.object(&task/2)), path)
+
+    case step_record(Map.drop(map, ["bound", "tasks"]), path) do
+      {%Step{} = step, []} when bound_problems == [] and task_problems == [] ->
+        {%{step | bound: bound, tasks: tasks}, []}
+
+      {_step, problems} ->
+        {nil, problems ++ bound_problems ++ task_problems}
     end
+  end
+
+  defp optional(map, key, default, read, path) do
+    case Map.fetch(map, key) do
+      {:ok, value} -> read.(value, "#{path}.#{key}")
+      :error -> {default, []}
+    end
+  end
+
+  defp task(map, path) do
+    record(map, path, %{}, ~w(process task state subject instance),
+      process: Json.string(),
+      task: Json.string(),
+      state: Json.enum([:waiting, :completed]),
+      subject: Json.string(),
+      instance: Json.string()
+    )
   end
 
   defp bound(map, path) do

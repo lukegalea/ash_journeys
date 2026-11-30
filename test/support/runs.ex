@@ -234,6 +234,17 @@ defmodule AshJourneys.Test.Runs do
               name != nil,
               into: %{},
               do: {name, "rec-#{name}"}
+            ),
+          tasks:
+            for(
+              %{"type" => "task"} = task <- step["body"],
+              do: %{
+                process: task["process"],
+                task: task["task"],
+                state: String.to_existing_atom(task["state"]),
+                subject: task["subject"],
+                instance: "inst-#{task["subject"]}"
+              }
             )
         }
       end)

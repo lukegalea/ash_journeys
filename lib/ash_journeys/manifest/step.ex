@@ -18,6 +18,11 @@ defmodule AshJourneys.Manifest.Step do
       the record's primary key as a string. A manifest records the key only when
       it binds something, so runs of journeys without such a submit read and
       write as they did before it existed.
+    * `tasks`: each process task the step expected (`expect task:`), as the run
+      found it: the process key, the task id, the state it was in (`:waiting` or
+      `:completed`), the binding whose process instance it is in, and that
+      instance's id as the host gave it. Recorded only when the step expects a
+      task, for the same reason as `bound`.
   """
 
   defstruct [
@@ -31,10 +36,20 @@ defmodule AshJourneys.Manifest.Step do
     attempts: 1,
     span_ids: [],
     figures: [],
-    bound: %{}
+    bound: %{},
+    tasks: []
   ]
 
   @type status :: :passed | :failed | :errored | :skipped
+
+  @typedoc "A process task a step expected, as the run found it."
+  @type task :: %{
+          process: String.t(),
+          task: String.t(),
+          state: :waiting | :completed,
+          subject: String.t(),
+          instance: String.t()
+        }
 
   @type t :: %__MODULE__{
           name: String.t(),
@@ -47,7 +62,8 @@ defmodule AshJourneys.Manifest.Step do
           span_ids: [String.t()],
           figures: [AshJourneys.Manifest.Figure.t()],
           error: String.t() | nil,
-          bound: %{String.t() => String.t()}
+          bound: %{String.t() => String.t()},
+          tasks: [task()]
         }
 
   @doc "The step statuses a manifest may record."
