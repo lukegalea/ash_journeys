@@ -151,7 +151,8 @@ defmodule AshJourneys.Export do
     registry = Info.surface_registry(module)
     ref = Keyword.get(opts, :figures_ref, "../figures")
     manifest_opts = Keyword.get(opts, :manifest_opts, [])
-    t = &L10n.text(backend, &1, &2, locale)
+    gettext_locale = Info.gettext_locale(module, locale)
+    t = &L10n.text(backend, &1, &2, gettext_locale)
 
     with {:ok, title} <- t.(ir["title"], %{}),
          {:ok, goal} <- t.(ir["goal"], %{}),
@@ -163,7 +164,9 @@ defmodule AshJourneys.Export do
                number,
                entry,
                ref,
-               fn binding -> L10n.label(binding, registry, backend, locale, manifest_opts) end,
+               fn binding ->
+                 L10n.label(binding, registry, backend, gettext_locale, manifest_opts)
+               end,
                t
              )
            end) do
