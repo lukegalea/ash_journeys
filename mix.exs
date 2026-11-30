@@ -30,6 +30,7 @@ defmodule AshJourneys.MixProject do
       {:spark, "~> 2.7"},
       {:ash, "~> 3.37"},
       {:gettext, "~> 1.0"},
+      {:expo, "~> 1.0"},
       {:jason, "~> 1.4"},
       {:jcs, "~> 0.2"},
       {:ash_a2ui, github: "lukegalea/ash_a2ui", optional: true},

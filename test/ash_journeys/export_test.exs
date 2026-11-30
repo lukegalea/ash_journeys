@@ -294,5 +294,21 @@ defmodule AshJourneys.ExportTest do
       msgids = for [_, id] <- Regex.scan(~r/^msgid "(.+)"$/m, pot), do: id
       assert msgids == Enum.sort(msgids)
     end
+
+    # `mix gettext.extract --check-up-to-date` reads every `.pot` in the backend's
+    # directory as its own and composes it again; a `.pot` no `gettext` call extracts
+    # into goes through `Gettext.Extractor.merge_pot_files/3` with nothing new, and the
+    # check fails unless that leaves the file byte for byte as it is.
+    test "Gettext's --check-up-to-date leaves the pot as written, with and without messages",
+         %{root: root, declared: declared} do
+      for {name, messages} <- [empty: %{}, some: L10n.messages(declared)] do
+        path = Path.join([root, to_string(name), "journeys.pot"])
+        File.mkdir_p!(Path.dirname(path))
+        File.write!(path, L10n.pot(messages))
+
+        assert Elixir.Gettext.Extractor.merge_pot_files([], [path], []) == [{path, :unchanged}],
+               "#{name}: Gettext recomposes the pot differently"
+      end
+    end
   end
 end
