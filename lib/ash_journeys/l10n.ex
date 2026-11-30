@@ -91,41 +91,38 @@ defmodule AshJourneys.L10n do
     match?({:ok, _}, backend.lgettext(locale, @domain, nil, msgid, bindings))
   end
 
-  @doc "The `.pot` content for `messages/1`, entries sorted by msgid."
+  @doc """
+  The `.pot` content for `messages/1`, entries sorted by msgid. It is composed by
+  `Expo.PO.compose/1`, as Gettext composes every `.pot` it checks, so `mix
+  gettext.extract --check-up-to-date` finds it up to date with no messages as well
+  as with some.
+  """
   @spec pot(%{String.t() => [String.t()]}) :: String.t()
   def pot(messages) do
     entries =
-      messages
-      |> Enum.sort()
-      |> Enum.map_join("\n", fn {msgid, files} ->
-        Enum.map_join(files, &"#: #{&1}\n") <> "msgid #{quote_po(msgid)}\nmsgstr \"\"\n"
-      end)
+      for {msgid, files} <- Enum.sort(messages) do
+        %Expo.Message.Singular{msgid: [msgid], msgstr: [""], references: Enum.map(files, &[&1])}
+      end
 
-    """
-    ## This file is a PO Template file.
-    ##
-    ## `msgid`s here are the titles and narration of this application's journeys.
-    ##
-    ## Run `mix ash_journeys.gettext.extract` to refresh this file.
-    ## Run `mix gettext.merge priv/gettext --locale LOCALE` to merge into a .po file.
-    msgid ""
-    msgstr ""
-    "Content-Type: text/plain; charset=UTF-8\\n"
-    "Content-Transfer-Encoding: 8bit\\n"
-    "Domain: #{@domain}\\n"
-
-    """ <> entries
-  end
-
-  defp quote_po(string) do
-    escaped =
-      string
-      |> String.replace("\\", "\\\\")
-      |> String.replace("\"", "\\\"")
-      |> String.replace("\n", "\\n")
-      |> String.replace("\t", "\\t")
-
-    "\"" <> escaped <> "\""
+    %Expo.Messages{
+      top_comments: [
+        "# This file is a PO Template file.",
+        "#",
+        "# `msgid`s here are the titles and narration of this application's journeys.",
+        "#",
+        "# Run `mix ash_journeys.gettext.extract` to refresh this file.",
+        "# Run `mix gettext.merge priv/gettext --locale LOCALE` to merge into a .po file."
+      ],
+      headers: [
+        "",
+        "Content-Type: text/plain; charset=UTF-8\n",
+        "Content-Transfer-Encoding: 8bit\n",
+        "Domain: #{@domain}\n"
+      ],
+      messages: entries
+    }
+    |> Expo.PO.compose()
+    |> IO.iodata_to_binary()
   end
 
   @doc """
