@@ -291,7 +291,25 @@ defmodule AshJourneys.Approval do
       ]
   end
 
-  defp steps_problems(manifest, ir, dir) do
+  @doc """
+  Every reason the steps `manifest` recorded do not measure the steps `ir` declares,
+  unprefixed: each declared step recorded, in order, as the persona the declaration
+  names, passed on its first attempt, with its cursor window, and with a correlation
+  id and span ids where it expects a trace. `[]` when every step was measured.
+
+  `figures` says how the declared figures are checked:
+
+    * a directory: every declared figure, and nothing else, captured on a settled
+      page and measured, and its file in that directory hashing to what the manifest
+      says (`manifest_problems/5` passes the run's own directory);
+    * `:recorded`: the same, from what the manifest records, without reading files;
+    * `:none`: not at all, for an `:operated` run, which records no figures.
+
+  An evidence sink, which receives a manifest and no directory, checks a run with
+  this before it records it.
+  """
+  @spec steps_problems(Manifest.t(), map(), Path.t() | :recorded | :none) :: [String.t()]
+  def steps_problems(manifest, ir, figures) do
     declared = Enum.map(ir["steps"], & &1["name"])
     recorded = Enum.map(manifest.steps, & &1.name)
     steps = Map.new(ir["steps"], &{&1["name"], &1})
@@ -314,20 +332,21 @@ defmodule AshJourneys.Approval do
     sequence ++
       Enum.flat_map(manifest.steps, fn step ->
         if ir_step = steps[step.name],
-          do: Enum.map(step_problems(step, ir_step, dir), &"step #{step.name} #{&1}"),
+          do: Enum.map(step_problems(step, ir_step, figures), &"step #{step.name} #{&1}"),
           else: []
       end)
   end
 
   @doc """
-  Every reason the recorded `step`, whose figures are in `dir`, is not a measured
-  pass of `ir_step`, its declaration in the journey's IR: not passed, retried, run
-  as another persona, no cursor window, an expected trace not recorded, or a
-  declared figure missing, unsettled, unmeasured or not the file it names.
+  Every reason the recorded `step` is not a measured pass of `ir_step`, its
+  declaration in the journey's IR: not passed, retried, run as another persona, no
+  cursor window, an expected trace not recorded, or a declared figure missing,
+  unsettled, unmeasured or not the file it names. `figures` is a directory holding
+  the step's figure files, `:recorded` or `:none`, as for `steps_problems/3`.
   Unprefixed; `[]` when it is.
   """
-  @spec step_problems(Step.t(), map(), Path.t()) :: [String.t()]
-  def step_problems(%Step{} = step, ir_step, dir) do
+  @spec step_problems(Step.t(), map(), Path.t() | :recorded | :none) :: [String.t()]
+  def step_problems(%Step{} = step, ir_step, figures) do
     traced? =
       Enum.any?(
         ir_step["body"],
@@ -347,8 +366,10 @@ defmodule AshJourneys.Approval do
       ]
       |> Enum.filter(&is_binary/1)
 
-    problems ++ figures_problems(step, ir_step, dir)
+    problems ++ figures_problems(step, ir_step, figures)
   end
+
+  defp figures_problems(_step, _ir_step, :none), do: []
 
   defp figures_problems(step, ir_step, dir) do
     declared =
@@ -383,7 +404,7 @@ defmodule AshJourneys.Approval do
       ]
       |> Enum.filter(&is_binary/1)
 
-    measured ++ file_problems(figure, dir)
+    if dir == :recorded, do: measured, else: measured ++ file_problems(figure, dir)
   end
 
   defp unmeasured?(figure),

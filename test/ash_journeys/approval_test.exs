@@ -487,6 +487,74 @@ defmodule AshJourneys.ApprovalTest do
     end
   end
 
+  describe "steps_problems/3, for a caller with a manifest and no directory" do
+    setup %{declared: declared} do
+      ir = declared[@journey].ir
+      rasters = Runs.rasters(declared, @journey)
+      %{ir: ir, manifest: Runs.manifest(declared, "r1", @journey, "en", rasters)}
+    end
+
+    test "a measured run has none, without reading a file", %{ir: ir, manifest: manifest} do
+      assert Approval.steps_problems(manifest, ir, :recorded) == []
+      assert Approval.steps_problems(manifest, ir, :none) == []
+    end
+
+    test "a run that recorded no steps, or not every declared one", %{ir: ir, manifest: m} do
+      declared = Enum.map(ir["steps"], & &1["name"])
+
+      for figures <- [:recorded, :none] do
+        problems = Approval.steps_problems(%{m | steps: []}, ir, figures)
+        assert problems == Enum.map(declared, &"step #{&1} was not recorded")
+
+        missing = %{m | steps: Enum.reject(m.steps, &(&1.name == "deactivate"))}
+
+        assert Approval.steps_problems(missing, ir, figures) == [
+                 "step deactivate was not recorded"
+               ]
+      end
+    end
+
+    test "unmeasured steps: no cursor window, no trace, another persona, a retry", %{
+      ir: ir,
+      manifest: manifest
+    } do
+      unmeasured =
+        Runs.step(manifest, "deactivate", fn step ->
+          %{step | cursor: nil, correlation_id: nil, span_ids: [], actor: "leaver", attempts: 2}
+        end)
+
+      for figures <- [:recorded, :none] do
+        problems = Approval.steps_problems(unmeasured, ir, figures)
+
+        for expected <- [
+              "recorded no cursor window",
+              "expects a trace but recorded no correlation id",
+              "ran as leaver",
+              "took 2 attempts"
+            ],
+            do: assert(Enum.any?(problems, &(&1 =~ "step deactivate " <> expected)))
+      end
+    end
+
+    test ":recorded checks what the manifest records of each figure; :none checks none", %{
+      ir: ir,
+      manifest: manifest
+    } do
+      unsettled =
+        Runs.figure(manifest, "find_the_person", "people", &%{&1 | settled: false})
+
+      assert ["step find_the_person figure people was captured before the page settled"] =
+               Approval.steps_problems(unsettled, ir, :recorded)
+
+      no_figures = %{manifest | steps: Enum.map(manifest.steps, &%{&1 | figures: []})}
+      assert Approval.steps_problems(no_figures, ir, :none) == []
+
+      problems = Approval.steps_problems(no_figures, ir, :recorded)
+      assert problems != []
+      assert Enum.all?(problems, &(&1 =~ "did not capture figure"))
+    end
+  end
+
   # The same journey with one changed word: a new declaration hash.
   defp changed_declaration(declared) do
     ir = Map.put(declared[@journey].ir, "title", "Revoke the access of a leaver")
