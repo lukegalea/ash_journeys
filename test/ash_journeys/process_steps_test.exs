@@ -10,8 +10,8 @@ defmodule AshJourneys.ProcessStepsTest do
   import Spark.Test
   import AshJourneys.Test.JourneySource
 
-  alias AshJourneys.{Index, Info, Ir, Preflight}
-  alias AshJourneys.Test.{Account, ProcessJourneys}
+  alias AshJourneys.{Approval, Index, Info, Ir, Manifest, Preflight, Run}
+  alias AshJourneys.Test.{Account, ProcessJourneys, Runs}
 
   @task_step """
   step :wait, as: :admin do
@@ -334,6 +334,113 @@ defmodule AshJourneys.ProcessStepsTest do
     test "an action that is no transition is not checked" do
       assert :ok =
                Preflight.check_world(AshJourneys.Test.Offboarding, :revoke_a_leavers_access, %{})
+    end
+  end
+
+  describe "a run" do
+    @journey "close_an_account"
+
+    setup context do
+      %{root: Runs.root(context), declared: Runs.declared([ProcessJourneys])}
+    end
+
+    defp write_run!(root, declared, run_id, edit \\ & &1) do
+      Runs.write!(root, declared, run_id, @journey, "en", edit: edit)
+      Run.dir(root, run_id)
+    end
+
+    test "records each task a step expects, and reads it back", %{root: root, declared: declared} do
+      dir = write_run!(root, declared, "ci-1")
+      {:ok, manifest} = Manifest.read(Path.join([dir, @journey, "en", Manifest.file_name()]))
+
+      assert Enum.map(manifest.steps, & &1.tasks) == [
+               [
+                 %{
+                   process: "accounts.close",
+                   task: "Review",
+                   state: :waiting,
+                   subject: "account",
+                   instance: "inst-account"
+                 }
+               ],
+               [
+                 %{
+                   process: "accounts.close",
+                   task: "Review",
+                   state: :completed,
+                   subject: "account",
+                   instance: "inst-account"
+                 }
+               ]
+             ]
+
+      assert {:ok, _report} = Approval.approve(root, "ci-1", declared, ci: Runs.ci())
+    end
+
+    test "a step that expects no task writes no tasks, as manifests did before them", %{
+      root: root
+    } do
+      declared = Runs.declared()
+      Runs.write!(root, declared, "ci-1", "revoke_a_leavers_access", "en")
+
+      path =
+        Path.join([Run.dir(root, "ci-1"), "revoke_a_leavers_access", "en", Manifest.file_name()])
+
+      json = path |> File.read!() |> Jason.decode!()
+
+      assert Enum.all?(json["steps"], &(not Map.has_key?(&1, "tasks")))
+    end
+
+    test "a task recorded in a state it cannot be in, or with no instance, is a problem", %{
+      root: root,
+      declared: declared
+    } do
+      dir = write_run!(root, declared, "ci-1")
+      path = Path.join([dir, @journey, "en", Manifest.file_name()])
+      json = path |> File.read!() |> Jason.decode!()
+
+      json =
+        update_in(json, ["steps", Access.at(0), "tasks", Access.at(0)], fn task ->
+          %{task | "state" => "late", "instance" => ""}
+        end)
+
+      assert {:error, problems} = Manifest.from_json(json)
+      assert Enum.any?(problems, &(&1 =~ "manifest.steps[0].tasks[0].state"))
+      assert Enum.any?(problems, &(&1 =~ "manifest.steps[0].tasks[0].instance"))
+    end
+
+    test "is approved only when each step recorded the task it expects, in that state", %{
+      root: root,
+      declared: declared
+    } do
+      write_run!(
+        root,
+        declared,
+        "ci-1",
+        &Runs.step(&1, "suspend", fn step -> %{step | tasks: []} end)
+      )
+
+      assert {:error, problems} = Approval.approve(root, "ci-1", declared, ci: Runs.ci())
+
+      assert ("#{@journey}/en: step suspend expects task Review of accounts.close waiting for " <>
+                "account but recorded no such task, so it was not measured") in problems
+
+      write_run!(
+        root,
+        declared,
+        "ci-2",
+        &Runs.step(&1, "close", fn step ->
+          %{step | tasks: Enum.map(step.tasks, fn task -> %{task | state: :waiting} end)}
+        end)
+      )
+
+      assert {:error, problems} = Approval.approve(root, "ci-2", declared, ci: Runs.ci())
+
+      assert ("#{@journey}/en: step close expects task Review of accounts.close completed for " <>
+                "account but recorded no such task, so it was not measured") in problems
+
+      assert ("#{@journey}/en: step close recorded task Review of accounts.close waiting for " <>
+                "account, which it does not expect") in problems
     end
   end
 end

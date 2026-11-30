@@ -19,6 +19,8 @@ defmodule AshJourneys.Approval do
     * a step that expects a trace recorded one: a correlation id and its span ids;
     * a step that submits a form `as:` a binding recorded the record it bound, and
       records no binding it does not declare;
+    * a step that expects a process task (`expect task:`) recorded that task, in
+      the state it expects, and records no task it does not expect;
     * every declared figure, and nothing else, was captured on a settled page, with
       its raster measured, its highlight box when it declares a highlight, and a
       file whose bytes and pixels hash to what the manifest says;
@@ -462,7 +464,9 @@ defmodule AshJourneys.Approval do
   Every reason the recorded `step` is not a measured pass of `ir_step`, its
   declaration in the journey's IR: not passed, retried, run as another persona, no
   cursor window, an expected trace not recorded, a record a `submit … as:` binds
-  not recorded (or one recorded that it does not bind), or a declared figure missing,
+  not recorded (or one recorded that it does not bind), an expected process task
+  not recorded in the state it expects (or one recorded that it does not expect),
+  or a declared figure missing,
   unsettled, unmeasured or not the file it names. `figures` is a directory holding
   the step's figure files, `:recorded` or `:none`, as for `steps_problems/3`.
   Unprefixed; `[]` when it is.
@@ -488,7 +492,9 @@ defmodule AshJourneys.Approval do
       ]
       |> Enum.filter(&is_binary/1)
 
-    problems ++ bound_problems(step, ir_step) ++ figures_problems(step, ir_step, figures)
+    problems ++
+      bound_problems(step, ir_step) ++
+      tasks_problems(step, ir_step) ++ figures_problems(step, ir_step, figures)
   end
 
   # Every record a `submit … as:` binds is recorded, and nothing else is.
@@ -500,6 +506,26 @@ defmodule AshJourneys.Approval do
       "submits a form as #{name} but recorded no record for it, so the steps after it were not measured"
     end) ++
       Enum.map(recorded -- declared, &"recorded a record for #{&1}, which it does not bind")
+  end
+
+  # Every process task the step expects is recorded as found in the state it
+  # expects, and nothing else is.
+  defp tasks_problems(step, ir_step) do
+    declared =
+      for %{"type" => "task"} = task <- ir_step["body"],
+          do: {task["process"], task["task"], task["state"], task["subject"]}
+
+    recorded =
+      for task <- step.tasks,
+          do: {task.process, task.task, Atom.to_string(task.state), task.subject}
+
+    Enum.map(declared -- recorded, fn {process, task, state, subject} ->
+      "expects task #{task} of #{process} #{state} for #{subject} but recorded no such " <>
+        "task, so it was not measured"
+    end) ++
+      Enum.map(recorded -- declared, fn {process, task, state, subject} ->
+        "recorded task #{task} of #{process} #{state} for #{subject}, which it does not expect"
+      end)
   end
 
   defp figures_problems(_step, _ir_step, :none), do: []
