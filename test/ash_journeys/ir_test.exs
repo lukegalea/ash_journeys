@@ -166,7 +166,9 @@ defmodule AshJourneys.IrTest do
       {AshJourneys.Test.UnmappedRegionalOffboarding, :revoke_a_leavers_access} =>
         "4b5c68a24f4163115c3c6042899f82d346df2419ed2e0aa3a8406ffc9f460ed4",
       {AshJourneys.Test.TeamJourneys, :create_and_rename_a_team} =>
-        "101a82113b7f673f4796f99874854ad5592d9e36e575939b13b954daec360823"
+        "101a82113b7f673f4796f99874854ad5592d9e36e575939b13b954daec360823",
+      {AshJourneys.Test.ProcessJourneys, :close_an_account} =>
+        "12f24fa4be9f91d20ef3c420c34bead415efb06677839ce54a04734a9135e2c5"
     }
 
     modules = pinned |> Map.keys() |> Enum.map(&elem(&1, 0)) |> Enum.uniq()

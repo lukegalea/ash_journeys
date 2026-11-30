@@ -43,6 +43,10 @@ defmodule AshJourneys.Info do
   @spec world_module(module()) :: module()
   def world_module(module), do: Spark.Dsl.Extension.get_persisted(module, :world)
 
+  @doc "The module's `AshJourneys.ProcessRegistry` (its `processes:` option), or `nil`."
+  @spec process_registry(module()) :: module() | nil
+  def process_registry(module), do: Spark.Dsl.Extension.get_persisted(module, :processes)
+
   @doc "The module's `Gettext.Backend` (its `gettext:` option), or `nil`."
   @spec gettext(module()) :: module() | nil
   def gettext(module), do: Spark.Dsl.Extension.get_persisted(module, :gettext)

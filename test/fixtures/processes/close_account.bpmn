@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn2:definitions xmlns:bpmn2="http://www.omg.org/spec/BPMN/20100524/MODEL"
+                   xmlns:ash="https://github.com/lukegalea/ash_bpmn/ns"
+                   id="Definitions_close_account"
+                   targetNamespace="https://example.com/bpmn">
+  <!-- Fixture: a suspended account waits at a review before it is archived. -->
+  <bpmn2:process id="Process_close_account" name="Close an account" isExecutable="true">
+    <bpmn2:startEvent id="Start" name="Account suspended">
+      <bpmn2:outgoing>Flow_to_review</bpmn2:outgoing>
+    </bpmn2:startEvent>
+
+    <bpmn2:userTask id="Review" name="Review the account">
+      <bpmn2:extensionElements>
+        <ash:taskConfig>
+          <ash:candidates>
+            <ash:candidate kind="role" of="Administrator"/>
+          </ash:candidates>
+          <ash:outcomes>
+            <ash:outcome name="approved"/>
+          </ash:outcomes>
+        </ash:taskConfig>
+      </bpmn2:extensionElements>
+      <bpmn2:incoming>Flow_to_review</bpmn2:incoming>
+      <bpmn2:outgoing>Flow_to_archive</bpmn2:outgoing>
+    </bpmn2:userTask>
+
+    <bpmn2:serviceTask id="Archive" name="Archive the account">
+      <bpmn2:extensionElements>
+        <ash:taskConfig action="archive_account"/>
+      </bpmn2:extensionElements>
+      <bpmn2:incoming>Flow_to_archive</bpmn2:incoming>
+      <bpmn2:outgoing>Flow_to_end</bpmn2:outgoing>
+    </bpmn2:serviceTask>
+
+    <bpmn2:endEvent id="End" name="Closed">
+      <bpmn2:incoming>Flow_to_end</bpmn2:incoming>
+    </bpmn2:endEvent>
+
+    <bpmn2:sequenceFlow id="Flow_to_review" sourceRef="Start" targetRef="Review"/>
+    <bpmn2:sequenceFlow id="Flow_to_archive" sourceRef="Review" targetRef="Archive"/>
+    <bpmn2:sequenceFlow id="Flow_to_end" sourceRef="Archive" targetRef="End"/>
+  </bpmn2:process>
+</bpmn2:definitions>

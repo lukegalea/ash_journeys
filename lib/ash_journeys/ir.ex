@@ -93,6 +93,14 @@ defmodule AshJourneys.Ir do
   name}`, `%{"type" => "step", "form" => form, "step" => step}`, `%{"type" =>
   "primary_action", "table" => table}` and `%{"type" => "section", "section" =>
   id}`, each with its `"surface"`.
+
+  ## Process tasks
+
+  An `expect` with `task:` adds a `task` node after the expect node (and after its
+  `shows` node, when it has one), the same way:
+
+      %{"type" => "task", "process" => "accounts.offboard", "task" => "Review",
+        "state" => "waiting", "subject" => "leaver"}
   """
 
   alias AshJourneys.Dsl.{
@@ -234,12 +242,20 @@ defmodule AshJourneys.Ir do
     }
   end
 
-  # Each body entity is one node, except an `expect` with `shows`, whose shows are a
-  # node of their own after it (and the only one when it expects nothing else), so
-  # an expect node serializes as it did before `shows` existed.
-  defp body(%Expect{shows: [_ | _] = shows} = expect, on) do
+  # Each body entity is one node, except an `expect` with `shows` or `task`, which
+  # are nodes of their own after it (and the only ones when it expects nothing
+  # else), so an expect node serializes as it did before either existed.
+  defp body(%Expect{shows: shows, task: task} = expect, on) when shows != [] or task != nil do
     rest = if expected?(expect), do: [expect_node(expect)], else: []
-    rest ++ [%{"type" => "shows", "shows" => Enum.map(shows, &shown/1), "surface" => string(on)}]
+
+    shown =
+      if shows == [],
+        do: [],
+        else: [
+          %{"type" => "shows", "shows" => Enum.map(shows, &shown/1), "surface" => string(on)}
+        ]
+
+    rest ++ shown ++ task_node(expect)
   end
 
   defp body(entity, on), do: [node(entity, on)]
@@ -308,6 +324,20 @@ defmodule AshJourneys.Ir do
       "record" => record(expect.record),
       "lands_on" => string(expect.lands_on)
     }
+  end
+
+  defp task_node(%Expect{task: nil}), do: []
+
+  defp task_node(%Expect{task: {process, task, state}, subject: binding}) do
+    [
+      %{
+        "type" => "task",
+        "process" => process,
+        "task" => task,
+        "state" => string(state),
+        "subject" => string(binding)
+      }
+    ]
   end
 
   defp shown({:section, id}), do: %{"type" => "section", "section" => id}

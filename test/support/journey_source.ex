@@ -8,13 +8,15 @@ defmodule AshJourneys.Test.JourneySource do
   @spec module(module(), String.t(), keyword()) :: String.t()
   def module(module, journeys, opts \\ []) do
     surfaces = Keyword.get(opts, :surfaces, "AshJourneys.Test.Surfaces")
+    processes = Keyword.get(opts, :processes, "AshJourneys.Test.Processes")
 
     """
     defmodule #{inspect(module)} do
       use AshJourneys.Journeys,
         surfaces: #{surfaces},
         personas: AshJourneys.Test.Personas,
-        world: AshJourneys.Test.World
+        world: AshJourneys.Test.World,
+        processes: #{processes}
 
     #{journeys}
     end

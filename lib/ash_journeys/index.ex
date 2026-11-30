@@ -23,7 +23,7 @@ defmodule AshJourneys.Index do
   the repository's current state: nothing here reads git.
   """
 
-  alias AshJourneys.{Info, Lock, Manifest, SurfaceLookup}
+  alias AshJourneys.{Info, Lock, Manifest, SurfaceLookup, Transitions}
 
   # The body node types that act on the surface the persona is on.
   @acts ~w(row_action fill next_step back submit open_row search)
@@ -47,7 +47,13 @@ defmodule AshJourneys.Index do
     * `tables`: the tables a figure frames, a row action belongs to, or a step
       opens a row of or searches;
     * `row_actions`: each row action with its table, and the Ash resource and
-      action it runs, from the surface's A2UI manifest.
+      action it runs, from the surface's A2UI manifest;
+    * `transitions`: each state-machine edge (`AshStateMachine`) a row action or a
+      submitted form may take, as the resource, the Ash action and the states it
+      leaves and enters, one entry per pair. It is what the action declares; which
+      edge a run takes depends on the seeded world (`AshJourneys.Preflight.check_world/4`);
+    * `tasks`: each process task a step expects (`expect task:`), with its state
+      and the binding whose process instance it is in.
 
   Every list is sorted and holds each item once.
   """
@@ -64,6 +70,15 @@ defmodule AshJourneys.Index do
               table: String.t(),
               resource: module(),
               action: atom()
+            }
+          ],
+          transitions: [Transitions.edge()],
+          tasks: [
+            %{
+              process: String.t(),
+              task: String.t(),
+              state: :waiting | :completed,
+              subject: String.t()
             }
           ]
         }
@@ -122,26 +137,22 @@ defmodule AshJourneys.Index do
         }
 
   @doc """
-  What `journey` references. Row actions are resolved through the surface's A2UI
-  manifest (`AshA2ui.Manifest`), so ash_a2ui must be loaded for a journey that
-  names any; a row action the surface no longer has is an error, never a missing
-  reference.
+  What `journey` references. Row actions and submitted forms are resolved through
+  the surface's A2UI manifest (`AshA2ui.Manifest`), so ash_a2ui must be loaded for
+  a journey that names any; a row action or form the surface no longer has is an
+  error, never a missing reference.
   """
   @spec references(journey()) :: {:ok, references()} | {:error, [String.t()]}
   def references(%{module: module, ir: ir}) do
     registry = Info.surface_registry(module)
 
-    {row_actions, problems} =
-      ir
-      |> body()
-      |> Enum.filter(&(&1["type"] == "row_action"))
-      |> Enum.uniq_by(&{&1["surface"], &1["id"]})
-      |> Enum.map(&row_action(&1, registry))
-      |> Enum.split_with(&match?({:ok, _}, &1))
+    {row_actions, action_problems} = resolve(ir, "row_action", "id", &row_action(&1, registry))
+    {forms, form_problems} = resolve(ir, "submit", "form", &form(&1, registry))
 
-    case problems do
+    case action_problems ++ form_problems do
       [] ->
         row_actions = row_actions |> Enum.map(&elem(&1, 1)) |> Enum.sort()
+        runs = row_actions ++ Enum.map(forms, &elem(&1, 1))
         %{opens: opens, lands_on: lands_on, acts_on: acts_on} = surface_refs(ir)
 
         named =
@@ -162,11 +173,48 @@ defmodule AshJourneys.Index do
            acts_on: acts_on,
            surfaces: Enum.sort(Enum.uniq(opens ++ lands_on ++ acts_on)),
            tables: Enum.sort(Enum.uniq(framed ++ tables ++ named)),
-           row_actions: row_actions
+           row_actions: row_actions,
+           transitions:
+             runs
+             |> Enum.flat_map(&Transitions.edges(&1.resource, &1.action))
+             |> Enum.uniq()
+             |> Enum.sort(),
+           tasks:
+             for(
+               %{"type" => "task"} = task <- body(ir),
+               uniq: true,
+               do: %{
+                 process: task["process"],
+                 task: task["task"],
+                 state: String.to_existing_atom(task["state"]),
+                 subject: task["subject"]
+               }
+             )
+             |> Enum.sort()
          }}
 
       problems ->
         {:error, Enum.flat_map(problems, &elem(&1, 1))}
+    end
+  end
+
+  # Each `type` node of the IR, once per surface and `key`, resolved by `resolve`.
+  defp resolve(ir, type, key, resolve) do
+    ir
+    |> body()
+    |> Enum.filter(&(&1["type"] == type))
+    |> Enum.uniq_by(&{&1["surface"], &1[key]})
+    |> Enum.map(resolve)
+    |> Enum.split_with(&match?({:ok, _}, &1))
+  end
+
+  defp form(%{"surface" => surface, "form" => id}, registry) do
+    with {:ok, surface_id} <- surface_id(surface),
+         {:ok, manifest} <- SurfaceLookup.declared(registry, surface_id),
+         {:ok, form} <- SurfaceLookup.form(manifest, id, surface_id) do
+      {:ok, %{resource: form.resource, action: form.ash_action}}
+    else
+      {:error, problem} -> {:error, ["form #{id}: #{problem}"]}
     end
   end
 

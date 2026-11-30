@@ -30,11 +30,20 @@ defmodule AshJourneys.Preflight do
       the first, and `submit` comes on the last step;
     * a create form is submitted with every field it requires filled (a field
       with a default is not required).
+
+  `check_world/4` is the part that needs the seeded world, so a runner calls it
+  once the world is seeded (`AshJourneys.World.seed/2`) and before the first step.
+  Each row action and form submit whose Ash action is a state-machine transition
+  (`AshStateMachine`, an optional dependency) must be allowed from the state its
+  record is in: a world binding starts in the state the seed gave it, a record a
+  create form binds (`submit … as:`) in one of the machine's initial states, and
+  each transition the journey takes before moves it on to the states it enters.
+  A record whose state is unknown fails the check, never passes it.
   """
 
   alias AshJourneys.Dsl.{Back, Expect, Figure, Fill, NextStep, Open, OpenRow, RowAction}
   alias AshJourneys.Dsl.{Say, Step, Submit}
-  alias AshJourneys.{Info, Ir, SurfaceLookup, Ui}
+  alias AshJourneys.{Info, Ir, SurfaceLookup, Transitions, Ui}
 
   @doc """
   Checks journey `name` of `module` against its surfaces' manifests, built with
@@ -50,6 +59,43 @@ defmodule AshJourneys.Preflight do
     |> case do
       [] -> :ok
       errors -> {:error, errors}
+    end
+  end
+
+  @doc """
+  Checks the state-machine transitions journey `name` of `module` takes against the
+  seeded world: `bindings` is what `AshJourneys.World.seed/2` returned (binding name
+  to record), and `manifest_opts` are `check/3`'s.
+  """
+  @spec check_world(module(), atom(), %{atom() => term()}, keyword()) ::
+          :ok | {:error, [String.t()]}
+  def check_world(module, name, bindings, manifest_opts \\ []) do
+    registry = Info.surface_registry(module)
+
+    module
+    |> Info.journey!(name)
+    |> Ir.step_surfaces()
+    |> Enum.flat_map_reduce(%{states: %{}, rows: %{}}, fn {%Step{} = step, surface}, acc ->
+      at = %{
+        registry: registry,
+        opts: manifest_opts,
+        surface: surface,
+        step: step.name,
+        bindings: bindings
+      }
+
+      {errors, {states, rows}} =
+        Enum.flat_map_reduce(
+          step.body,
+          {acc.states, Map.get(acc.rows, step.as, %{})},
+          &transition(at, &1, &2)
+        )
+
+      {errors, %{states: states, rows: Map.put(acc.rows, step.as, rows)}}
+    end)
+    |> case do
+      {[], _acc} -> :ok
+      {errors, _acc} -> {:error, errors}
     end
   end
 
@@ -300,6 +346,134 @@ defmodule AshJourneys.Preflight do
   end
 
   defp current(form, open), do: inspect(Enum.at(form.steps, open.at).id)
+
+  # --- transitions ----------------------------------------------------------------
+
+  # Walks the journey with the states each binding's record may be in (filled in
+  # from the seeded world the first time a transition needs one) and, per persona,
+  # the binding whose row it last opened in each table (an edit form's record).
+  defp transition(_at, %Open{}, {states, _rows}), do: {[], {states, %{}}}
+
+  defp transition(_at, %OpenRow{table: table, on: binding}, {states, rows}),
+    do: {[], {states, Map.put(rows, table, binding)}}
+
+  defp transition(at, %RowAction{id: id, on: binding}, {states, rows}) do
+    case lookup(at.registry, at.surface, id, at.opts) do
+      {:ok, action} ->
+        {errors, states} =
+          take(
+            at,
+            "row action #{inspect(id)}",
+            action.resource,
+            action.ash_action,
+            binding,
+            states
+          )
+
+        {errors, {states, rows}}
+
+      {:error, message} ->
+        {[err(at, message)], {states, rows}}
+    end
+  end
+
+  defp transition(at, %Submit{form: id, as: as}, {states, rows}) do
+    with {:ok, manifest} <- SurfaceLookup.manifest(at.registry, at.surface, at.opts),
+         {:ok, form} <- SurfaceLookup.form(manifest, id, at.surface) do
+      {errors, states} = submitted(at, form, as, rows, states)
+      {errors, {states, rows}}
+    else
+      {:error, message} -> {[err(at, message)], {states, rows}}
+    end
+  end
+
+  defp transition(_at, _entity, acc), do: {[], acc}
+
+  defp submitted(_at, %{mode: :create} = form, as, _rows, states) do
+    if as != nil and Transitions.state_machine?(form.resource),
+      do: {[], Map.put(states, as, Transitions.initial_states(form.resource))},
+      else: {[], states}
+  end
+
+  defp submitted(at, form, as, rows, states) do
+    what = "form #{inspect(form.id)}"
+
+    case Map.fetch(rows, form.table) do
+      {:ok, subject} ->
+        {errors, states} = take(at, what, form.resource, form.ash_action, subject, states)
+
+        if as != nil and Map.has_key?(states, subject),
+          do: {errors, Map.put(states, as, states[subject])},
+          else: {errors, states}
+
+      :error ->
+        if Transitions.transitions(form.resource, form.ash_action) == [],
+          do: {[], states},
+          else:
+            {[
+               err(
+                 at,
+                 "#{what} runs the transition #{name(form.resource, form.ash_action)}, " <>
+                   "but no row of table #{inspect(form.table)} is open, so its record is unknown"
+               )
+             ], states}
+    end
+  end
+
+  # The transition `action` of `resource` takes on `binding`'s record: allowed from
+  # every state the record may be in, after which it is in one of those it enters.
+  defp take(at, what, resource, action, binding, states) do
+    case Transitions.transitions(resource, action) do
+      [] ->
+        {[], states}
+
+      transitions ->
+        runs = "#{what} runs the transition #{name(resource, action)}"
+
+        case current(at, resource, binding, states) do
+          {:ok, current} ->
+            leaves = fn state -> Enum.filter(transitions, &(state in &1.from)) end
+
+            case Enum.reject(current, &(leaves.(&1) != [])) do
+              [] ->
+                to = for state <- current, t <- leaves.(state), to <- t.to, uniq: true, do: to
+                {[], Map.put(states, binding, Enum.sort(to))}
+
+              stuck ->
+                from = for t <- transitions, from <- t.from, uniq: true, do: from
+
+                {[
+                   err(
+                     at,
+                     "#{runs}, which does not leave #{Enum.map_join(stuck, " or ", &inspect/1)}, " <>
+                       "the state #{inspect(binding)} is in; it leaves #{inspect(Enum.sort(from))}"
+                   )
+                 ], states}
+            end
+
+          {:error, message} ->
+            {[err(at, "#{runs}, but #{inspect(binding)}'s state is unknown: #{message}")], states}
+        end
+    end
+  end
+
+  defp current(at, resource, binding, states) do
+    case Map.fetch(states, binding) do
+      {:ok, current} ->
+        {:ok, current}
+
+      :error ->
+        case Map.fetch(at.bindings, binding) do
+          {:ok, record} ->
+            with {:ok, state} <- Transitions.state(resource, record), do: {:ok, [state]}
+
+          :error ->
+            {:error, "the seeded world binds no record to it"}
+        end
+    end
+  end
+
+  defp name(resource, action), do: "#{inspect(resource)}.#{action}"
 
   defp err(at, message), do: "step #{inspect(at.step)}: #{message}"
 end

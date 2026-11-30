@@ -6,6 +6,7 @@ defmodule AshJourneys.Test.Domain do
     resource AshJourneys.Test.Member
     resource AshJourneys.Test.RenamedMember
     resource AshJourneys.Test.Team
+    resource AshJourneys.Test.Account
 
     resource AshJourneys.Test.JourneyGuide do
       define :guides, action: :read, args: [:locale]

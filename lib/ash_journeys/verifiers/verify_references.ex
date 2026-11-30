@@ -13,7 +13,10 @@ defmodule AshJourneys.Verifiers.VerifyReferences do
       manifest as the surface declares it (`AshJourneys.SurfaceLookup.declared/2`),
       and every `fill` value casts to the input of the form's Ash action it fills;
     * each `{:ash_action, name}` in a trace is an action of the resource the step's
-      first row action or submitted form runs on, or else of the surface's resource.
+      first row action or submitted form runs on, or else of the surface's resource;
+    * each process task it expects (`expect task:`) is a user task of a process in
+      the host's `AshJourneys.ProcessRegistry`, compiled by ash_bpmn
+      (`AshBpmn.Compiler`). Without ash_bpmn loaded, naming a task is an error.
 
   Whether the catalog a run renders draws a section or a primary action is checked
   when the run starts (`AshJourneys.Preflight`), not here.
@@ -39,7 +42,7 @@ defmodule AshJourneys.Verifiers.VerifyReferences do
     Submit
   }
 
-  alias AshJourneys.{Info, Ir, SurfaceLookup, Ui}
+  alias AshJourneys.{Info, Ir, ProcessLookup, SurfaceLookup, Ui}
   alias AshJourneys.Verifiers.Errors
 
   @impl true
@@ -62,7 +65,14 @@ defmodule AshJourneys.Verifiers.VerifyReferences do
   end
 
   defp step(dsl, registry, journey, {%Step{} = step, surface}) do
-    at = %{dsl: dsl, registry: registry, path: [journey, :step, step.name], surface: surface}
+    at = %{
+      dsl: dsl,
+      registry: registry,
+      processes: Spark.Dsl.Verifier.get_persisted(dsl, :processes),
+      path: [journey, :step, step.name],
+      surface: surface
+    }
+
     resource = resource(at, step)
 
     Enum.flat_map(step.body, &body(at, &1, resource)) ++
@@ -183,10 +193,19 @@ defmodule AshJourneys.Verifiers.VerifyReferences do
         declared(at, expect, "expect shows #{inspect(shown)}", &shown(&1, shown, at.surface))
       end)
 
-    landed ++ actions ++ shows
+    landed ++ actions ++ shows ++ task(at, expect)
   end
 
   defp body(_at, _figure, _resource), do: []
+
+  defp task(_at, %Expect{task: nil}), do: []
+
+  defp task(at, %Expect{task: {process, task, _state}} = expect) do
+    case ProcessLookup.user_task(at.processes, process, task) do
+      :ok -> []
+      {:error, message} -> [err(at, expect, "expect task #{inspect(task)}: #{message}")]
+    end
+  end
 
   defp shown(manifest, {:section, id}, surface) do
     with {:ok, _} <- SurfaceLookup.section(manifest, id, surface), do: []
