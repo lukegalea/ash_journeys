@@ -15,7 +15,10 @@ defmodule AshJourneys.Dsl do
       `frame: {:form | :section, id}` and their `ui/1` labels) against that
       manifest, and every `fill` value cast against the form action's input;
     * Ash actions (`expect trace: [{:ash_action, name}]`) against the resource the
-      row action runs on.
+      row action runs on;
+    * process tasks (`expect task:`) against the BPMN the host's
+      `AshJourneys.ProcessRegistry` gives, compiled by ash_bpmn: the process
+      exists and the task is one of its user tasks.
 
   They also check the journey on its own terms: personas, bound records, narration,
   placeholders and masks (`AshJourneys.Verifiers.VerifyJourney`).
@@ -207,13 +210,16 @@ defmodule AshJourneys.Dsl do
     correlation id, and `audit` requires the audit rows that correlation id wrote.
     `record` checks a bound record's attributes; `lands_on` the surface the
     persona ends up on; `shows` what the page shows: sections by their anchor, and
-    fields of a form or a section.
+    fields of a form or a section. `task` names a BPMN user task by its process key
+    and task id, and whether the instance whose subject is the record bound to
+    `subject` is waiting at it or has completed it.
     """,
     examples: [
       "expect trace: [:handle_event, {:ash_action, :deactivate}], one_correlation: true, audit: true",
       "expect record: {:leaver, lifecycle_status: :inactive}",
       "expect lands_on: :sign_in",
-      ~S|expect shows: [{:section, "all"}, {:field, "form.update", :name}]|
+      ~S|expect shows: [{:section, "all"}, {:field, "form.update", :name}]|,
+      ~S|expect task: {"accounts.offboard", "Review", :waiting}, subject: :leaver|
     ],
     target: Dsl.Expect,
     schema: [
@@ -247,6 +253,15 @@ defmodule AshJourneys.Dsl do
             ]}},
         default: [],
         doc: "`{:section, id}` and `{:field, form_or_section, name}` the page shows."
+      ],
+      task: [
+        type: {:tuple, [:string, :string, {:in, [:waiting, :completed]}]},
+        doc:
+          "`{process_key, task_id, :waiting | :completed}`: a user task of a process in the host's `AshJourneys.ProcessRegistry`."
+      ],
+      subject: [
+        type: :atom,
+        doc: "The binding whose record is the subject of the process instance `task` names."
       ]
     ]
   }

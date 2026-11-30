@@ -47,7 +47,9 @@ defmodule AshJourneys.IndexTest do
                       resource: AshJourneys.Test.Member,
                       action: :deactivate
                     }
-                  ]
+                  ],
+                  transitions: [],
+                  tasks: []
                 }}
 
       assert {:ok, %{row_actions: [%{id: "people.remove", action: :remove}], lands_on: []}} =

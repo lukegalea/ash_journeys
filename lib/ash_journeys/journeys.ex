@@ -32,6 +32,8 @@ defmodule AshJourneys.Journeys do
       against it;
     * `personas` implements `AshJourneys.Persona`;
     * `world` implements `AshJourneys.World`;
+    * `processes` implements `AshJourneys.ProcessRegistry`. A journey that expects
+      a process task (`expect task:`) needs it, and ash_bpmn, to check the task;
     * `gettext` is the host's `Gettext.Backend`. Narration and titles are msgids in
       its `journeys` domain (`mix ash_journeys.gettext.extract`), and labels from
       `ui/1` come from the same backend's `ash_a2ui` and `a2ui_metadata` domains.
@@ -57,6 +59,7 @@ defmodule AshJourneys.Journeys do
       ],
       personas: [type: :atom, required: true, doc: "The host's `AshJourneys.Persona`."],
       world: [type: :atom, required: true, doc: "The host's `AshJourneys.World`."],
+      processes: [type: :atom, doc: "The host's `AshJourneys.ProcessRegistry`."],
       gettext: [type: :atom, doc: "The host's `Gettext.Backend`."],
       gettext_locales: [
         type: :keyword_list,
@@ -71,12 +74,14 @@ defmodule AshJourneys.Journeys do
             surfaces: opts[:surfaces],
             personas: opts[:personas],
             world: opts[:world],
+            processes: opts[:processes],
             gettext: opts[:gettext],
             gettext_locales: opts[:gettext_locales] || []
           ] do
       @persist {:surfaces, surfaces}
       @persist {:personas, personas}
       @persist {:world, world}
+      @persist {:processes, processes}
       @persist {:gettext, gettext}
       @persist {:gettext_locales, AshJourneys.Journeys.gettext_locales!(gettext_locales)}
     end

@@ -1,7 +1,8 @@
 defmodule AshJourneys.Verifiers.VerifyHosts do
   @moduledoc """
   Checks that the `surfaces:`, `personas:` and `world:` options of
-  `use AshJourneys.Journeys` name modules implementing their behaviours.
+  `use AshJourneys.Journeys` name modules implementing their behaviours, and so
+  does `processes:` when it is given.
   """
 
   use Spark.Dsl.Verifier
@@ -11,8 +12,11 @@ defmodule AshJourneys.Verifiers.VerifyHosts do
   @hosts [
     surfaces: AshJourneys.SurfaceRegistry,
     personas: AshJourneys.Persona,
-    world: AshJourneys.World
+    world: AshJourneys.World,
+    processes: AshJourneys.ProcessRegistry
   ]
+
+  @optional [:processes]
 
   @impl true
   def verify(dsl_state) do
@@ -20,17 +24,22 @@ defmodule AshJourneys.Verifiers.VerifyHosts do
     |> Enum.flat_map(fn {option, behaviour} ->
       module = Spark.Dsl.Verifier.get_persisted(dsl_state, option)
 
-      if Code.ensure_loaded?(module) and Spark.implements_behaviour?(module, behaviour) do
-        []
-      else
-        [
-          Errors.error(
-            dsl_state,
-            nil,
-            [],
-            "#{option}: #{inspect(module)} must be a module implementing #{inspect(behaviour)}"
-          )
-        ]
+      cond do
+        is_nil(module) and option in @optional ->
+          []
+
+        Code.ensure_loaded?(module) and Spark.implements_behaviour?(module, behaviour) ->
+          []
+
+        true ->
+          [
+            Errors.error(
+              dsl_state,
+              nil,
+              [],
+              "#{option}: #{inspect(module)} must be a module implementing #{inspect(behaviour)}"
+            )
+          ]
       end
     end)
     |> Errors.result()

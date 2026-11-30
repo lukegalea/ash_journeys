@@ -103,6 +103,19 @@ step :rename, as: :admin do
 end
 ```
 
+A step can also say where a business process stands. With `processes:` naming
+the host's `AshJourneys.ProcessRegistry` (process key to BPMN XML), `expect task:`
+names a user task and whether the process instance whose subject is a bound record
+is waiting at it or has completed it:
+
+```elixir
+step :deactivate, as: :admin do
+  row_action "people.deactivate", on: :leaver
+  say "Choose %{action}.", action: ui({:row_action, "people.deactivate"})
+  expect task: {"accounts.offboard", "Review", :waiting}, subject: :leaver
+end
+```
+
 The verifiers check, when the module compiles:
 
 - every surface id against the host's surface registry;
@@ -113,6 +126,9 @@ The verifiers check, when the module compiles:
   the form's Ash action, naming the input and its type when it does not cast;
 - every traced Ash action against the resource the row action or submitted form
   runs on;
+- every `expect task:` against the process the registry gives, compiled by
+  ash_bpmn (an optional dependency; naming a task without it is an error): the
+  process exists and the task is one of its user tasks, not a service task;
 - that steps name declared personas and bound records, every step has narration,
   placeholders match their `ui/1` bindings, a `:dialog` frame follows a row action
   declared `confirm: true`, and every mask has a fixed-width box.
@@ -125,6 +141,15 @@ catalog draws the sections and primary actions a journey names, and whether each
 persona walks its forms in order: a stepped form's fields filled on their own step,
 submitted on its last step, a create form's required fields filled, and an edit
 form used only after `open_row` on its table.
+
+Once the world is seeded, `AshJourneys.Preflight.check_world/4` checks the
+state-machine transitions a journey takes (ash_state_machine is an optional
+dependency). Each row action or form submit whose Ash action is a transition must be
+allowed from the state its record is in: a world binding starts in the state the
+seed gave it, a record a create form binds starts in one of the machine's initial
+states, and each transition moves the record on. A run whose seeded record cannot
+take a transition fails before its first step, naming the transition and the state;
+a record whose state is unknown fails the check too.
 
 `AshJourneys.Info.ir/2` gives a journey as JSON data, and `AshJourneys.Info.hash/2`
 the SHA-256 of its RFC 8785 canonical JSON. The same declaration gives the same
@@ -220,7 +245,7 @@ approved file byte for byte.
 | Function | Answers |
 |---|---|
 | `for_surface(declared, surface)` | The journeys that open, land on or act on a surface. |
-| `references(journey)` | A journey's surfaces (opened, landed on, acted on), the tables it frames or acts in, and each row action with the Ash resource and action it runs, from the surface's A2UI manifest. |
+| `references(journey)` | A journey's surfaces (opened, landed on, acted on), the tables it frames or acts in, each row action with the Ash resource and action it runs, from the surface's A2UI manifest, each state-machine edge (resource, action, from, to) a row action or submitted form may take, and each process task it expects, with its state and subject. |
 | `status(root, lock, journey, locale)` | `{:proven, %{commit:, run_id:, browser:, locale:}}` from the approved run's manifest, or `{:not_proven, refusal, reasons}` from `AshJourneys.Lock.verify/6`. |
 | `guide(root, lock, journey, locale)` | The journey in a locale as a guide shows it: its title, goal, outcome and steps (narration as the approved run recorded it, figures by digest) only when it is proven. |
 
@@ -299,5 +324,8 @@ The package is pinned by GitHub ref and is not on Hex:
 ```elixir
 {:ash_journeys, github: "lukegalea/ash_journeys", ref: "<commit sha>"}
 ```
+
+ash_a2ui, ash_bpmn and ash_state_machine are optional dependencies: add the ones
+your journeys name surfaces' tables and forms, process tasks or transitions through.
 
 MIT licensed.

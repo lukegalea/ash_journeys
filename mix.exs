@@ -33,6 +33,8 @@ defmodule AshJourneys.MixProject do
       {:jason, "~> 1.4"},
       {:jcs, "~> 0.2"},
       {:ash_a2ui, github: "lukegalea/ash_a2ui", optional: true},
+      {:ash_bpmn, github: "lukegalea/ash_bpmn", optional: true},
+      {:ash_state_machine, "~> 0.2", optional: true},
       {:ex_doc, "~> 0.38", only: :dev, runtime: false},
       {:jsv, "~> 0.26", only: :test, runtime: false},
       {:sourceror, "~> 1.7", only: [:dev, :test], runtime: false}

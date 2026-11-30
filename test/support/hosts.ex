@@ -12,6 +12,7 @@ defmodule AshJourneys.Test.Surfaces do
   def surface(:teams),
     do: %{ui: Application.get_env(:ash_journeys, :teams_ui, AshJourneys.Test.Team)}
 
+  def surface(:accounts), do: %{ui: AshJourneys.Test.Account}
   def surface(:home), do: %{ui: nil}
   def surface(:sign_in), do: %{ui: nil}
   def surface(_id), do: nil

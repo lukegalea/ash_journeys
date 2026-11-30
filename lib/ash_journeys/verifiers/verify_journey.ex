@@ -7,14 +7,15 @@ defmodule AshJourneys.Verifiers.VerifyJourney do
     * persona and step names are unique, and every step's `as:` names a persona;
     * every step has narration (a `say`), and each `say`'s `%{name}` placeholders
       and its `ui/1` bindings match one to one;
-    * every binding a step names (`on:`, `{:row, binding}`, `expect record:`) is
+    * every binding a step names (`on:`, `{:row, binding}`, `expect record:`,
+      `expect … subject:`) is
       bound by the world or by an earlier `submit … as:`, a `submit` never rebinds
       a name, and every `timestamps` entry pins a bound record against a `clock`;
     * every `fill` value is JSON data;
     * figure names are unique in their step, a `:dialog` frame follows a row
       action declared `confirm: true`, and every mask has a fixed-width box;
-    * every `expect` expects something, and `one_correlation` and `audit` qualify a
-      trace.
+    * every `expect` expects something, `one_correlation` and `audit` qualify a
+      trace, and `task` and `subject` are given together.
   """
 
   use Spark.Dsl.Verifier
@@ -275,14 +276,14 @@ defmodule AshJourneys.Verifiers.VerifyJourney do
   defp entry(dsl, journey, path, %Expect{} = expect, bound, _confirmed?) do
     nothing =
       if expect.trace == [] and is_nil(expect.record) and is_nil(expect.lands_on) and
-           not expect.audit and expect.shows == [],
+           not expect.audit and expect.shows == [] and is_nil(expect.task),
          do: [
            err(
              dsl,
              journey,
              expect,
              path,
-             "expect expects nothing; give it a trace, record, lands_on or shows"
+             "expect expects nothing; give it a trace, record, lands_on, shows or task"
            )
          ],
          else: []
@@ -304,10 +305,33 @@ defmodule AshJourneys.Verifiers.VerifyJourney do
         nil -> []
       end
 
-    nothing ++ qualifiers ++ record
+    nothing ++ qualifiers ++ record ++ task(dsl, journey, path, expect, bound)
   end
 
   defp entry(_dsl, _journey, _path, _open, _bound, _confirmed?), do: []
+
+  defp task(_dsl, _journey, _path, %Expect{task: nil, subject: nil}, _bound), do: []
+
+  defp task(dsl, journey, path, %Expect{task: nil} = expect, _bound) do
+    [
+      err(dsl, journey, expect, path, """
+      expect subject: #{inspect(expect.subject)} names the subject of a process task; \
+      give it `task: {process, task, :waiting | :completed}`\
+      """)
+    ]
+  end
+
+  defp task(dsl, journey, path, %Expect{subject: nil, task: {_, task, _}} = expect, _bound) do
+    [
+      err(dsl, journey, expect, path, """
+      expect task: #{inspect(task)} needs the record whose process instance it is in; \
+      give it `subject: binding`\
+      """)
+    ]
+  end
+
+  defp task(dsl, journey, path, %Expect{subject: name} = expect, bound),
+    do: binding(dsl, journey, path, expect, name, bound)
 
   defp json_problem(value) do
     Ir.json(value)
