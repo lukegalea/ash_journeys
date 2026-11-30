@@ -46,4 +46,17 @@ defmodule AshJourneys.Info do
   @doc "The module's `Gettext.Backend` (its `gettext:` option), or `nil`."
   @spec gettext(module()) :: module() | nil
   def gettext(module), do: Spark.Dsl.Extension.get_persisted(module, :gettext)
+
+  @doc """
+  The Gettext locale that serves journey locale `locale` in `module` (its
+  `gettext_locales:` option): the mapped locale, or `locale` itself.
+  """
+  @spec gettext_locale(module(), String.t() | atom()) :: String.t()
+  def gettext_locale(module, locale) do
+    locale = to_string(locale)
+
+    module
+    |> Spark.Dsl.Extension.get_persisted(:gettext_locales, %{})
+    |> Map.get(locale, locale)
+  end
 end

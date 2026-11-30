@@ -156,6 +156,10 @@ file.
 Journeys' titles and narration are gettext msgids in a `journeys` domain, and the
 labels `ui/1` interpolates come from the host backend's `a2ui_metadata` and
 `ash_a2ui` domains (pass `gettext: MyAppWeb.Gettext` to `use AshJourneys.Journeys`).
+When the host's catalogs are named differently from the journey's locales (French
+filed as `fr_CA` for a journey declared in `:fr`), say which Gettext locale serves
+each one with `gettext_locales: [fr: "fr_CA"]`; runs, the lock and pages keep the
+journey's locale.
 
 | Task | What it does |
 |---|---|

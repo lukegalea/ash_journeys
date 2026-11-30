@@ -14,6 +14,12 @@ defmodule AshJourneys.L10n do
   `ash_a2ui` and `a2ui_metadata` domains, so a renamed or translated button reaches
   every page without touching a journey.
 
+  A journey's locale is looked up in the backend as the Gettext locale the
+  journey module maps it to (`AshJourneys.Info.gettext_locale/2`), so a host whose
+  French catalogs are `fr_CA` still serves a journey declared in `:fr`. `text/4`
+  and `label/5` take the Gettext locale as given; `texts/3`, `untranslated/2` and
+  the projections map it first.
+
   `texts/3` is all of a journey's text in one locale, resolved. A run records it
   (`AshJourneys.Manifest`), and a projection shows the text only while it still
   resolves the same (`AshJourneys.Lock.verify/6`): a renamed button or a changed
@@ -72,7 +78,7 @@ defmodule AshJourneys.L10n do
         locale <- ir["locales"],
         locale != source,
         msgid <- ir |> msgids() |> Enum.uniq(),
-        not translated?(backend, locale, msgid),
+        not translated?(backend, Info.gettext_locale(module, locale), msgid),
         do: {id, locale, msgid}
   end
 
@@ -191,7 +197,8 @@ defmodule AshJourneys.L10n do
   `AshJourneys.Lock.declared/1`) in `locale`, resolved: `"title"`, `"goal"` and
   `"outcome"`; `"<step>.narration.<n>"` for each `say` and `note` (counted from
   1, a `say` with its `ui/1` labels filled in as plain text); and
-  `"<step>.ui.<name>"` for each `ui/1` label. `manifest_opts` are the
+  `"<step>.ui.<name>"` for each `ui/1` label. `locale` is the journey's locale,
+  looked up as the Gettext locale the module maps it to. `manifest_opts` are the
   `AshA2ui.Manifest` options the surfaces render with (`label/5`). Every
   reference that does not resolve is an error.
   """
@@ -200,6 +207,7 @@ defmodule AshJourneys.L10n do
   def texts(%{module: module, ir: ir}, locale, manifest_opts \\ []) do
     backend = Info.gettext(module)
     registry = Info.surface_registry(module)
+    locale = Info.gettext_locale(module, locale)
 
     header =
       for key <- ~w(title goal outcome),
