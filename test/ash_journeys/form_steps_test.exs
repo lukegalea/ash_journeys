@@ -23,7 +23,7 @@ defmodule AshJourneys.FormStepsTest do
 
   # One run of the journey in en and fr, on the admin catalog, each manifest changed
   # by `edit`.
-  defp write_run!(root, declared, run_id \\ "r1", edit \\ & &1) do
+  defp write_run!(root, declared, run_id \\ "ci-1", edit \\ & &1) do
     for locale <- ["en", "fr"],
         do:
           Runs.write!(root, declared, run_id, @journey, locale, manifest_opts: @admin, edit: edit)
@@ -33,7 +33,9 @@ defmodule AshJourneys.FormStepsTest do
 
   defp approve!(root, declared) do
     write_run!(root, declared)
-    assert {:ok, _report} = Approval.approve(root, "r1", declared, manifest_opts: @admin)
+
+    assert {:ok, _report} =
+             Approval.approve(root, "ci-1", declared, manifest_opts: @admin, ci: Runs.ci())
   end
 
   describe "the IR" do
@@ -141,11 +143,12 @@ defmodule AshJourneys.FormStepsTest do
       write_run!(
         root,
         declared,
-        "r1",
+        "ci-1",
         &Runs.step(&1, "create", fn step -> %{step | bound: %{}} end)
       )
 
-      assert {:error, problems} = Approval.approve(root, "r1", declared, manifest_opts: @admin)
+      assert {:error, problems} =
+               Approval.approve(root, "ci-1", declared, manifest_opts: @admin, ci: Runs.ci())
 
       assert ("#{@journey}/en: step create submits a form as team but recorded no record for it, " <>
                 "so the steps after it were not measured") in problems
@@ -153,11 +156,12 @@ defmodule AshJourneys.FormStepsTest do
       write_run!(
         root,
         declared,
-        "r2",
+        "ci-2",
         &Runs.step(&1, "find", fn step -> %{step | bound: %{"other" => "x"}} end)
       )
 
-      assert {:error, problems} = Approval.approve(root, "r2", declared, manifest_opts: @admin)
+      assert {:error, problems} =
+               Approval.approve(root, "ci-2", declared, manifest_opts: @admin, ci: Runs.ci())
 
       assert "#{@journey}/fr: step find recorded a record for other, which it does not bind" in problems
     end
@@ -229,7 +233,12 @@ defmodule AshJourneys.FormStepsTest do
       declared: declared
     } do
       dir =
-        write_run!(root, declared, "r1", &Runs.step(&1, "create", fn s -> %{s | bound: %{}} end))
+        write_run!(
+          root,
+          declared,
+          "ci-1",
+          &Runs.step(&1, "create", fn s -> %{s | bound: %{}} end)
+        )
 
       {:ok, candidates} = Messages.candidates(dir)
 

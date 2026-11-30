@@ -7,8 +7,21 @@ defmodule Mix.Tasks.AshJourneys.Approve do
   locale's manifest and figures go to `priv/journeys/<locale>/<journey>/`, byte for
   byte, and `priv/journeys/journeys.lock.json` records their hashes.
 
+  A run is approved only from CI. `<run-id>` is `ci-<CI run id>`, the run as its
+  artifact was downloaded (`gh run download <CI run id>`), and the task looks up,
+  with `gh api`, the job that walked the journeys, named by
+
+      config :ash_journeys, ci_job: "Journeys"
+
+  That job must have concluded `success` on its first attempt, on the tree of the
+  commit the run's manifests record (`AshJourneys.CiJob`); the lock records the
+  run, the job, its conclusion and attempt, and the tree. Other jobs of the CI
+  run, and its overall conclusion, do not count.
+
   It refuses the whole run, writing nothing, when any part of it is not approvable
-  (`AshJourneys.Approval`): a manifest that is missing or does not read, a failing
+  (`AshJourneys.Approval`): a run that is not from CI, a CI job that did not pass
+  on its first attempt or could not be read, a manifest that is missing or does
+  not read, a failing
   or errored run, any retried step, any step not passed or not measured, a figure
   that was not settled or whose bytes do not match, a run of another declaration
   than the current one, or a run from a browser build other than the one the lock
@@ -22,7 +35,7 @@ defmodule Mix.Tasks.AshJourneys.Approve do
 
   use Mix.Task
 
-  alias AshJourneys.Approval
+  alias AshJourneys.{Approval, CiJob}
 
   @impl true
   def run(args) do
@@ -34,7 +47,19 @@ defmodule Mix.Tasks.AshJourneys.Approve do
 
     declared = Mix.AshJourneys.declared!()
 
-    case Approval.approve(File.cwd!(), run_id, declared) do
+    job =
+      case Application.get_env(:ash_journeys, :ci_job) do
+        job when is_binary(job) and job != "" ->
+          job
+
+        _unset ->
+          Mix.raise(
+            "ash_journeys.approve: name the CI job that walks the journeys, " <>
+              ~s(config :ash_journeys, ci_job: "<job name>")
+          )
+      end
+
+    case Approval.approve(File.cwd!(), run_id, declared, ci: &CiJob.fetch(&1, &2, job)) do
       {:ok, report} ->
         Mix.shell().info(format(report))
 
@@ -56,6 +81,10 @@ defmodule Mix.Tasks.AshJourneys.Approve do
         ]
       end)
 
-    Enum.join(["ash_journeys.approve: run #{report.run}" | pinned ++ lines], "\n")
+    ci =
+      "from #{CiJob.describe(report.ci)}: #{report.ci.conclusion} on attempt " <>
+        "#{report.ci.attempt}, tree #{report.ci.tree}"
+
+    Enum.join(["ash_journeys.approve: run #{report.run}", "  " <> ci | pinned ++ lines], "\n")
   end
 end

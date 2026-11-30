@@ -9,6 +9,7 @@ defmodule AshJourneys.Export do
   nothing, when any declared journey in any locale it declares is
 
     * **unapproved**: the lock names no run for it;
+    * **unrecorded**: the lock records no CI job for its run;
     * **stale**: its declaration hash differs from the approved run's, or the run
       is from another build than the one the lock pins;
     * **altered**: an approved file differs from the hash the lock records, the

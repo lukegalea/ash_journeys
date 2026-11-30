@@ -10,7 +10,8 @@ defmodule Mix.Tasks.AshJourneys.Impact do
   beside its approved version, with the differing pixels marked, to
   `tmp/journeys/impact/<run-id>/` (`AshJourneys.Impact`).
 
-  Exits non-zero when any part of the run is not approvable. It approves nothing.
+  Exits non-zero when any part of the run is not approvable. It approves nothing,
+  and does not look up the run's CI job: `mix ash_journeys.approve` does.
   """
 
   use Mix.Task

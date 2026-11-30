@@ -17,10 +17,10 @@ defmodule AshJourneys.ExportTest do
   defp approve!(root, declared, rasters \\ nil) do
     for {id, locale} <- [{@journey, "en"}, {@journey, "fr"}, {"remove_a_person", "en"}] do
       opts = if rasters, do: [rasters: rasters.(id, locale)], else: []
-      Runs.write!(root, declared, "r1", id, locale, opts)
+      Runs.write!(root, declared, "ci-1", id, locale, opts)
     end
 
-    assert {:ok, _report} = Approval.approve(root, "r1", declared)
+    assert {:ok, _report} = Approval.approve(root, "ci-1", declared, ci: Runs.ci())
   end
 
   defp pages!(root, declared, opts \\ []) do
@@ -129,9 +129,9 @@ defmodule AshJourneys.ExportTest do
 
   describe "it refuses, and builds nothing" do
     test "a journey with no approved run", %{root: root, declared: declared} do
-      Runs.write!(root, declared, "r1", @journey, "en")
-      Runs.write!(root, declared, "r1", @journey, "fr")
-      assert {:ok, _} = Approval.approve(root, "r1", declared)
+      Runs.write!(root, declared, "ci-1", @journey, "en")
+      Runs.write!(root, declared, "ci-1", @journey, "fr")
+      assert {:ok, _} = Approval.approve(root, "ci-1", declared, ci: Runs.ci())
 
       assert {:error, problems} = Export.pages(root, declared)
 
@@ -141,8 +141,8 @@ defmodule AshJourneys.ExportTest do
     end
 
     test "a candidate that was never approved is not read", %{root: root, declared: declared} do
-      for locale <- ["en", "fr"], do: Runs.write!(root, declared, "r1", @journey, locale)
-      Runs.write!(root, declared, "r1", "remove_a_person", "en")
+      for locale <- ["en", "fr"], do: Runs.write!(root, declared, "ci-1", @journey, locale)
+      Runs.write!(root, declared, "ci-1", "remove_a_person", "en")
 
       assert {:error, problems} = Export.pages(root, declared)
       assert length(problems) == 3

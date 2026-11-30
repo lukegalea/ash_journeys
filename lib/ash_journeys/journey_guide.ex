@@ -41,7 +41,7 @@ defmodule AshJourneys.JourneyGuide do
 
   `id` and `locale` are the primary key. `kind`, `surfaces` and `status` are
   always set. `status` is `:proven`, or `AshJourneys.Lock.verify/6`'s refusal
-  (`:unapproved`, `:stale`, `:altered` or `:drifted`) with its `reasons`. Only a
+  (`:unapproved`, `:unrecorded`, `:stale`, `:altered` or `:drifted`) with its `reasons`. Only a
   proven guide has a `proof` (`AshJourneys.Index`'s `t:AshJourneys.Index.proof/0`:
   the approved run's commit, run id, browser and locale), a `title`, `goal` and
   `outcome`, and `steps` (`t:AshJourneys.Index.step/0`: narration as the approved
@@ -64,7 +64,7 @@ defmodule AshJourneys.JourneyGuide do
     attribute :status, :atom,
       allow_nil?: false,
       public?: true,
-      constraints: [one_of: [:proven, :unapproved, :stale, :altered, :drifted]]
+      constraints: [one_of: [:proven, :unapproved, :unrecorded, :stale, :altered, :drifted]]
 
     attribute :reasons, {:array, :string}, allow_nil?: false, public?: true
     attribute :proof, :map, public?: true

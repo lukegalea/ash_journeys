@@ -15,11 +15,15 @@ defmodule Mix.Tasks.AshJourneys.Lock do
     * `drifted`: the journey's text or a label no longer resolves to what the run
       recorded;
     * `unapproved`: no run has been approved yet;
+    * `unrecorded`: the lock records no CI job for the approved run ("CI provenance
+      unrecorded", a lock written before it recorded one), so it proves nothing
+      until a run from CI is approved again;
     * `orphaned`: the lock names a run for a journey or locale no longer declared.
 
   With `--check` it exits non-zero when any journey is stale, altered or drifted
   (`AshJourneys.Lock.verify/6`): a documentation page is wrong when it is newer
-  than its proof. An unapproved journey is reported and passes.
+  than its proof. An unapproved or unrecorded journey is reported and passes; no
+  projection counts it as proven.
   A lock that does not read stops the task, since then nothing could be checked.
 
   The lock is written by `mix ash_journeys.approve`. This task never writes it.
@@ -68,6 +72,7 @@ defmodule Mix.Tasks.AshJourneys.Lock do
         refused("altered", status.altered) ++
         refused("drifted", status.drifted) ++
         Enum.map(status.unapproved, fn {id, locale} -> "unapproved  #{id} #{locale}" end) ++
+        refused("unrecorded", status.unrecorded) ++
         Enum.map(status.orphaned, fn {id, locale} -> "orphaned    #{id} #{locale}" end)
 
     Enum.join(["ash_journeys.lock: #{declared} journey(s) declared" | lines], "\n")

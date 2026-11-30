@@ -37,10 +37,9 @@ defmodule Mix.Tasks.AshJourneysExportTest do
 
   defp approve!(declared) do
     for {id, locale} <- [{@journey, "en"}, {@journey, "fr"}, {"remove_a_person", "en"}],
-        do: Runs.write!(File.cwd!(), declared, "r1", id, locale)
+        do: Runs.write!(File.cwd!(), declared, "ci-1", id, locale)
 
-    Mix.Task.rerun("ash_journeys.approve", ["r1"])
-    _ = output()
+    {:ok, _report} = AshJourneys.Approval.approve(File.cwd!(), "ci-1", declared, ci: Runs.ci())
   end
 
   describe "export" do
@@ -81,9 +80,8 @@ defmodule Mix.Tasks.AshJourneysExportTest do
     test "stops with every reason and writes nothing when a journey is not approved", %{
       declared: declared
     } do
-      Runs.write!(File.cwd!(), declared, "r1", @journey, "en")
-      Mix.Task.rerun("ash_journeys.approve", ["r1"])
-      _ = output()
+      Runs.write!(File.cwd!(), declared, "ci-1", @journey, "en")
+      {:ok, _report} = AshJourneys.Approval.approve(File.cwd!(), "ci-1", declared, ci: Runs.ci())
 
       error = assert_raise Mix.Error, fn -> Mix.Task.rerun("ash_journeys.export", []) end
       assert error.message =~ "nothing was exported"

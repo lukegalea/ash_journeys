@@ -21,9 +21,9 @@ defmodule AshJourneys.MessagesTest do
   # One run of the offboarding journey in en and fr, each manifest changed by `edit`.
   defp write_run!(root, declared, edit \\ & &1) do
     for locale <- ["en", "fr"],
-        do: Runs.write!(root, declared, "r1", @journey, locale, edit: edit)
+        do: Runs.write!(root, declared, "ci-1", @journey, locale, edit: edit)
 
-    Run.dir(root, "r1")
+    Run.dir(root, "ci-1")
   end
 
   # Checked against the fixtures' declared journeys, unless `declared:` says otherwise.
@@ -562,8 +562,8 @@ defmodule AshJourneys.MessagesTest do
     test "a run in a locale the journey does not declare is not a success",
          %{root: root, declared: declared} = ctx do
       dir = write_run!(root, declared)
-      en = Run.candidate_dir(root, "r1", @journey, "en")
-      xa = Run.candidate_dir(root, "r1", @journey, "en_XA")
+      en = Run.candidate_dir(root, "ci-1", @journey, "en")
+      xa = Run.candidate_dir(root, "ci-1", @journey, "en_XA")
       File.rename!(en, xa)
       {:ok, manifest} = Manifest.read(Path.join(xa, Manifest.file_name()))
       Manifest.write!(%{manifest | locale: "en_XA"}, xa)
@@ -580,9 +580,9 @@ defmodule AshJourneys.MessagesTest do
   describe "read by report tooling" do
     # A run's candidate filed under `locale`, as a runner in that locale writes it.
     defp write_locale_run!(root, declared, locale) do
-      dir = Runs.write!(root, declared, "r1", @journey, "fr", edit: &%{&1 | locale: locale})
-      File.rename!(dir, Run.candidate_dir(root, "r1", @journey, locale))
-      Run.dir(root, "r1")
+      dir = Runs.write!(root, declared, "ci-1", @journey, "fr", edit: &%{&1 | locale: locale})
+      File.rename!(dir, Run.candidate_dir(root, "ci-1", @journey, locale))
+      Run.dir(root, "ci-1")
     end
 
     defp documents(messages),

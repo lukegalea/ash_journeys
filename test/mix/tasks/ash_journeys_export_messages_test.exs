@@ -31,9 +31,9 @@ defmodule Mix.Tasks.AshJourneysExportMessagesTest do
 
   defp write_run!(root, declared, edit \\ & &1) do
     for locale <- ["en", "fr"],
-        do: Runs.write!(root, declared, "r1", @journey, locale, edit: edit)
+        do: Runs.write!(root, declared, "ci-1", @journey, locale, edit: edit)
 
-    Run.dir(root, "r1")
+    Run.dir(root, "ci-1")
   end
 
   defp export!(dir, root) do
