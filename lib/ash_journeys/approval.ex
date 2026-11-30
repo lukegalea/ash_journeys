@@ -13,6 +13,8 @@ defmodule AshJourneys.Approval do
       as the persona the declaration names, passed on its first attempt, with its
       cursor window;
     * a step that expects a trace recorded one: a correlation id and its span ids;
+    * a step that submits a form `as:` a binding recorded the record it bound, and
+      records no binding it does not declare;
     * every declared figure, and nothing else, was captured on a settled page, with
       its raster measured, its highlight box when it declares a highlight, and a
       file whose bytes and pixels hash to what the manifest says;
@@ -340,7 +342,8 @@ defmodule AshJourneys.Approval do
   @doc """
   Every reason the recorded `step` is not a measured pass of `ir_step`, its
   declaration in the journey's IR: not passed, retried, run as another persona, no
-  cursor window, an expected trace not recorded, or a declared figure missing,
+  cursor window, an expected trace not recorded, a record a `submit … as:` binds
+  not recorded (or one recorded that it does not bind), or a declared figure missing,
   unsettled, unmeasured or not the file it names. `figures` is a directory holding
   the step's figure files, `:recorded` or `:none`, as for `steps_problems/3`.
   Unprefixed; `[]` when it is.
@@ -366,7 +369,18 @@ defmodule AshJourneys.Approval do
       ]
       |> Enum.filter(&is_binary/1)
 
-    problems ++ figures_problems(step, ir_step, figures)
+    problems ++ bound_problems(step, ir_step) ++ figures_problems(step, ir_step, figures)
+  end
+
+  # Every record a `submit … as:` binds is recorded, and nothing else is.
+  defp bound_problems(step, ir_step) do
+    declared = for %{"type" => "submit", "as" => name} <- ir_step["body"], name != nil, do: name
+    recorded = Map.keys(step.bound)
+
+    Enum.map(declared -- recorded, fn name ->
+      "submits a form as #{name} but recorded no record for it, so the steps after it were not measured"
+    end) ++
+      Enum.map(recorded -- declared, &"recorded a record for #{&1}, which it does not bind")
   end
 
   defp figures_problems(_step, _ir_step, :none), do: []

@@ -8,3 +8,15 @@ msgstr "Personnes"
 
 msgid "Deactivate"
 msgstr "Désactiver"
+
+msgid "Teams"
+msgstr "Équipes"
+
+msgid "Name"
+msgstr "Nom"
+
+msgid "Basics"
+msgstr "Essentiel"
+
+msgid "All teams"
+msgstr "Toutes les équipes"

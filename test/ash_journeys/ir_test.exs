@@ -164,7 +164,9 @@ defmodule AshJourneys.IrTest do
       {AshJourneys.Test.RegionalOffboarding, :revoke_a_leavers_access} =>
         "4b5c68a24f4163115c3c6042899f82d346df2419ed2e0aa3a8406ffc9f460ed4",
       {AshJourneys.Test.UnmappedRegionalOffboarding, :revoke_a_leavers_access} =>
-        "4b5c68a24f4163115c3c6042899f82d346df2419ed2e0aa3a8406ffc9f460ed4"
+        "4b5c68a24f4163115c3c6042899f82d346df2419ed2e0aa3a8406ffc9f460ed4",
+      {AshJourneys.Test.TeamJourneys, :create_and_rename_a_team} =>
+        "101a82113b7f673f4796f99874854ad5592d9e36e575939b13b954daec360823"
     }
 
     modules = pinned |> Map.keys() |> Enum.map(&elem(&1, 0)) |> Enum.uniq()
@@ -175,6 +177,72 @@ defmodule AshJourneys.IrTest do
       end
 
     assert hashes == pinned
+  end
+
+  @forms """
+  journey :sample do
+    version 1
+    kind :how_to
+    title "Create a team"
+    goal "It exists."
+    outcome "It exists."
+    locales [:en]
+    persona :admin, :tenant_admin
+
+    step :create, as: :admin do
+      open :teams
+      fill "form.create", name: "Platform", code: "PLT"
+      say "Fill in %{name} on %{step}.", name: ui({:field, "form.create", :name}), step: ui({:step, "form.create", "basics"})
+      figure :basics, frame: {:form, "form.create"}
+      next_step "form.create"
+      back "form.create"
+      next_step "form.create"
+      submit "form.create", as: :team
+    end
+
+    step :find, as: :admin do
+      search "teams", "Plat"
+      open_row "teams", on: :team
+      say "Find it in %{section} and choose %{open}.", section: ui({:section, "all"}), open: ui({:primary_action, "teams"})
+      expect shows: [{:section, "all"}, {:field, "all", :name}]
+      figure :found, frame: {:section, "all"}
+    end
+  end
+  """
+
+  # Each is one change to `@forms` (`:team` renamed everywhere it appears); each must
+  # change the hash.
+  @form_changes [
+    fill_value: {~s|name: "Platform"|, ~s|name: "Core"|},
+    fill_field: {~s|code: "PLT"|, ~s|lead: "PLT"|},
+    step_label: {~s|"form.create", "basics"|, ~s|"form.create", "details"|},
+    form_frame: {~s|frame: {:form, "form.create"}|, ~s|frame: {:form, "form.update"}|},
+    walk: {~s|back "form.create"\n    next_step|, ~s|next_step "form.create"\n    back|},
+    bind: {":team\n", ":crew\n"},
+    search: {~s|"teams", "Plat"|, ~s|"teams", "Core"|},
+    shows: {~s|[{:section, "all"}, {:field, "all", :name}]|, ~s|[{:section, "all"}]|},
+    section_frame: {~s|:found, frame: {:section, "all"}|, ~s|:found, frame: :page|},
+    primary_action: {~s|open: ui({:primary_action, "teams"})|, ~s|open: ui(:teams)|}
+  ]
+
+  for {name, {from, to}} <- @form_changes do
+    test "a change to a form step's #{name} changes the hash" do
+      {from, to} = {unquote(from), unquote(to)}
+      assert @forms =~ from
+      changed = String.replace(@forms, from, to, global: unquote(name) == :bind)
+      assert hash_of(changed) != hash_of(@forms)
+    end
+  end
+
+  test "an expect node keeps its shape: shows are a node of their own" do
+    plain =
+      String.replace(
+        @journey,
+        "expect lands_on: :sign_in",
+        "expect lands_on: :sign_in, shows: []"
+      )
+
+    assert hash_of(plain) == hash_of(@journey)
   end
 
   test "the hash does not depend on how the declaration is spelled or where it lives" do

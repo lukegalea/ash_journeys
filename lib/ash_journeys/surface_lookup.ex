@@ -30,6 +30,77 @@ defmodule AshJourneys.SurfaceLookup do
     end
   end
 
+  @doc """
+  The manifest of surface `id` as the admin catalog draws it, which is every form,
+  table, section and primary action the surface declares. Compile-time checks read
+  it; whether the catalog a run renders draws a section or a primary action is the
+  start-of-run check's (`AshJourneys.Preflight`).
+  """
+  @spec declared(module(), atom() | nil) :: {:ok, map()} | {:error, String.t()}
+  def declared(registry, id), do: manifest(registry, id, catalog: :admin_v1)
+
+  @doc "The manifest's form `id`, or an error naming the ones it has."
+  @spec form(map(), String.t(), atom()) :: {:ok, map()} | {:error, String.t()}
+  def form(manifest, id, surface), do: find(manifest.forms, id, surface, "form")
+
+  @doc "The manifest's table `id`, or an error naming the ones it has."
+  @spec table(map(), String.t(), atom()) :: {:ok, map()} | {:error, String.t()}
+  def table(manifest, id, surface), do: find(manifest.tables, id, surface, "table")
+
+  @doc "The manifest's section `id` (its anchor), or an error naming the ones it has."
+  @spec section(map(), String.t(), atom()) :: {:ok, map()} | {:error, String.t()}
+  def section(manifest, id, surface), do: find(manifest.sections, id, surface, "section")
+
+  @doc "The form or section `id` (forms first), or an error naming both kinds it has."
+  @spec container(map(), String.t(), atom()) :: {:ok, map()} | {:error, String.t()}
+  def container(manifest, id, surface) do
+    with {:error, _} <- form(manifest, id, surface),
+         {:error, _} <- section(manifest, id, surface) do
+      {:error,
+       "surface #{inspect(surface)} has no form or section #{inspect(id)} " <>
+         "(its forms are #{inspect(ids(manifest.forms))}, its sections #{inspect(ids(manifest.sections))})"}
+    end
+  end
+
+  @doc "The field `name` of a form or a section, or an error naming the ones it has."
+  @spec field(map(), atom()) :: {:ok, map()} | {:error, String.t()}
+  def field(%{id: id, fields: fields}, name) do
+    case Enum.find(fields, &(&1.name == name)) do
+      nil ->
+        {:error,
+         "#{inspect(id)} has no field #{inspect(name)} (it has #{inspect(Enum.map(fields, & &1.name))})"}
+
+      field ->
+        {:ok, field}
+    end
+  end
+
+  @doc "The step `id` of a stepped form, or an error naming the ones it has."
+  @spec step(map(), String.t()) :: {:ok, map()} | {:error, String.t()}
+  def step(%{id: form, steps: steps}, id) do
+    case Enum.find(steps, &(&1.id == id)) do
+      nil ->
+        {:error,
+         "form #{inspect(form)} has no step #{inspect(id)} (it has #{inspect(ids(steps))})"}
+
+      step ->
+        {:ok, step}
+    end
+  end
+
+  defp find(items, id, surface, kind) do
+    case Enum.find(items, &(&1.id == id)) do
+      nil ->
+        {:error,
+         "surface #{inspect(surface)} has no #{kind} #{inspect(id)} (it has #{inspect(ids(items))})"}
+
+      item ->
+        {:ok, item}
+    end
+  end
+
+  defp ids(items), do: Enum.map(items, & &1.id)
+
   @doc "The manifest's row action `id`, or an error naming the ones it has."
   @spec row_action(map(), String.t(), atom()) :: {:ok, map()} | {:error, String.t()}
   def row_action(manifest, id, surface) do

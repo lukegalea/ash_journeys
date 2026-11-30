@@ -26,3 +26,21 @@ msgstr "Sa prochaine action dans l'application la renvoie à la connexion."
 
 msgid "If they try the app again, they are sent to sign in."
 msgstr "Si elle essaie de nouveau l'application, elle est renvoyée à la connexion."
+
+msgid "Create and rename a team"
+msgstr "Créer puis renommer une équipe"
+
+msgid "The team exists under its new name."
+msgstr "L'équipe existe sous son nouveau nom."
+
+msgid "The team has its new name."
+msgstr "L'équipe porte son nouveau nom."
+
+msgid "Open %{surface} and fill in %{name} on the %{step} step."
+msgstr "Ouvrez %{surface} et remplissez %{name} à l'étape %{step}."
+
+msgid "Find it in %{section} and choose %{open}."
+msgstr "Trouvez-la dans %{section} et choisissez %{open}."
+
+msgid "Change %{name} and save."
+msgstr "Modifiez %{name} et enregistrez."

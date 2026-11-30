@@ -67,9 +67,52 @@ defmodule AshJourneys.Ir do
   last `open`, or the surface it `lands_on`). Row actions, table frames and
   row-action labels resolve against it, so the IR names the surface for each.
   Offsets in `timestamps` are seconds after `clock`.
+
+  ## Forms, rows and what a page shows
+
+  These node types came after the first journeys were approved. Each is a node of
+  its own, so a journey that uses none of them has exactly the IR, and the hash, it
+  had before they existed. Every one names the surface it acts on.
+
+      %{"type" => "fill", "form" => "form.create",
+        "values" => %{"name" => "Platform"}, "surface" => "teams"}
+      %{"type" => "next_step", "form" => "form.create", "surface" => "teams"}
+      %{"type" => "back", "form" => "form.create", "surface" => "teams"}
+      %{"type" => "submit", "form" => "form.create", "as" => "team", "surface" => "teams"}
+      %{"type" => "open_row", "table" => "teams", "on" => "team", "surface" => "teams"}
+      %{"type" => "search", "table" => "teams", "text" => "Plat", "surface" => "teams"}
+      %{"type" => "shows", "surface" => "teams",
+        "shows" => [%{"type" => "section", "section" => "all"},
+                    %{"type" => "field", "in" => "form.update", "field" => "name"}]}
+
+  An `expect` with `shows:` becomes an `expect` node for the rest of what it
+  expects (none when it expects nothing else) followed by a `shows` node. A figure
+  frames a form or a section as `%{"type" => "form", "form" => id, "surface" => …}`
+  or `%{"type" => "section", "section" => id, "surface" => …}`, and the `ui/1`
+  bindings they add are `%{"type" => "field", "in" => form_or_section, "field" =>
+  name}`, `%{"type" => "step", "form" => form, "step" => step}`, `%{"type" =>
+  "primary_action", "table" => table}` and `%{"type" => "section", "section" =>
+  id}`, each with its `"surface"`.
   """
 
-  alias AshJourneys.Dsl.{Expect, Figure, Journey, Note, Open, RowAction, Say, Step, World}
+  alias AshJourneys.Dsl.{
+    Back,
+    Expect,
+    Fill,
+    Figure,
+    Journey,
+    NextStep,
+    Note,
+    Open,
+    OpenRow,
+    RowAction,
+    Say,
+    Search,
+    Step,
+    Submit,
+    World
+  }
+
   alias AshJourneys.Ui
 
   @format 1
@@ -186,14 +229,27 @@ defmodule AshJourneys.Ir do
       "name" => string(step.name),
       "as" => string(step.as),
       "surface" => string(surface),
-      "body" => Enum.map(step.body, &body(&1, surface)),
+      "body" => Enum.flat_map(step.body, &body(&1, surface)),
       "narration" => Enum.map(step.narration, &narration(&1, surface))
     }
   end
 
-  defp body(%Open{surface: surface}, _on), do: %{"type" => "open", "surface" => string(surface)}
+  # Each body entity is one node, except an `expect` with `shows`, whose shows are a
+  # node of their own after it (and the only one when it expects nothing else), so
+  # an expect node serializes as it did before `shows` existed.
+  defp body(%Expect{shows: [_ | _] = shows} = expect, on) do
+    rest = if expected?(expect), do: [expect_node(expect)], else: []
+    rest ++ [%{"type" => "shows", "shows" => Enum.map(shows, &shown/1), "surface" => string(on)}]
+  end
 
-  defp body(%RowAction{} = action, on) do
+  defp body(entity, on), do: [node(entity, on)]
+
+  defp expected?(%Expect{} = e),
+    do: e.trace != [] or e.record != nil or e.lands_on != nil or e.one_correlation or e.audit
+
+  defp node(%Open{surface: surface}, _on), do: %{"type" => "open", "surface" => string(surface)}
+
+  defp node(%RowAction{} = action, on) do
     %{
       "type" => "row_action",
       "id" => action.id,
@@ -203,7 +259,35 @@ defmodule AshJourneys.Ir do
     }
   end
 
-  defp body(%Figure{} = figure, on) do
+  defp node(%Fill{form: form, values: values}, on),
+    do: %{
+      "type" => "fill",
+      "form" => form,
+      "values" => json_object(values),
+      "surface" => string(on)
+    }
+
+  defp node(%Submit{form: form, as: as}, on),
+    do: %{"type" => "submit", "form" => form, "as" => string(as), "surface" => string(on)}
+
+  defp node(%NextStep{form: form}, on),
+    do: %{"type" => "next_step", "form" => form, "surface" => string(on)}
+
+  defp node(%Back{form: form}, on),
+    do: %{"type" => "back", "form" => form, "surface" => string(on)}
+
+  defp node(%OpenRow{table: table, on: binding}, on),
+    do: %{
+      "type" => "open_row",
+      "table" => table,
+      "on" => string(binding),
+      "surface" => string(on)
+    }
+
+  defp node(%Search{table: table, text: text}, on),
+    do: %{"type" => "search", "table" => table, "text" => text, "surface" => string(on)}
+
+  defp node(%Figure{} = figure, on) do
     %{
       "type" => "figure",
       "name" => string(figure.name),
@@ -213,7 +297,9 @@ defmodule AshJourneys.Ir do
     }
   end
 
-  defp body(%Expect{} = expect, _on) do
+  defp node(%Expect{} = expect, _on), do: expect_node(expect)
+
+  defp expect_node(%Expect{} = expect) do
     %{
       "type" => "expect",
       "trace" => Enum.map(expect.trace, &trace/1),
@@ -223,6 +309,11 @@ defmodule AshJourneys.Ir do
       "lands_on" => string(expect.lands_on)
     }
   end
+
+  defp shown({:section, id}), do: %{"type" => "section", "section" => id}
+
+  defp shown({:field, container, name}),
+    do: %{"type" => "field", "in" => container, "field" => string(name)}
 
   defp narration(%Say{text: text, bindings: bindings}, on) do
     %{
@@ -242,6 +333,11 @@ defmodule AshJourneys.Ir do
 
   defp frame({:row, binding}, _on), do: %{"type" => "row", "binding" => string(binding)}
 
+  defp frame({:form, form}, on), do: %{"type" => "form", "form" => form, "surface" => string(on)}
+
+  defp frame({:section, section}, on),
+    do: %{"type" => "section", "section" => section, "surface" => string(on)}
+
   defp highlight(nil), do: nil
   defp highlight({:row, binding}), do: %{"type" => "row", "binding" => string(binding)}
 
@@ -260,6 +356,18 @@ defmodule AshJourneys.Ir do
 
   defp ui(%Ui{target: {:row_action, id}}, on),
     do: %{"type" => "row_action", "id" => id, "surface" => string(on)}
+
+  defp ui(%Ui{target: {:field, container, name}}, on),
+    do: %{"type" => "field", "in" => container, "field" => string(name), "surface" => string(on)}
+
+  defp ui(%Ui{target: {:step, form, step}}, on),
+    do: %{"type" => "step", "form" => form, "step" => step, "surface" => string(on)}
+
+  defp ui(%Ui{target: {:primary_action, table}}, on),
+    do: %{"type" => "primary_action", "table" => table, "surface" => string(on)}
+
+  defp ui(%Ui{target: {:section, section}}, on),
+    do: %{"type" => "section", "section" => section, "surface" => string(on)}
 
   defp ui(%Ui{target: surface}, _on), do: %{"type" => "surface", "surface" => string(surface)}
   defp ui(other, _on), do: json(other)
