@@ -24,8 +24,9 @@ defmodule Mix.Tasks.AshJourneys.Approve do
   not read, a failing
   or errored run, any retried step, any step not passed or not measured, a figure
   that was not settled or whose bytes do not match, a run of another declaration
-  than the current one, or a run from a browser build other than the one the lock
-  pins. The first approval into an empty lock pins the build the run used.
+  than the current one, a run in a locale other than the source one whose texts are
+  in the source language (naming them), or a run from a browser build other than
+  the one the lock pins. The first approval into an empty lock pins the build the run used.
 
   A journey whose approved run already proves the same declaration, with every
   figure's raster the same within the lock's tolerance, is kept as it is.

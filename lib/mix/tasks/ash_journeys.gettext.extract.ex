@@ -70,7 +70,7 @@ defmodule Mix.Tasks.AshJourneys.Gettext.Extract do
   end
 
   defp check_translated!(declared) do
-    source = to_string(Application.get_env(:gettext, :default_locale, "en"))
+    source = L10n.source_locale()
 
     case L10n.untranslated(declared, source) do
       [] ->

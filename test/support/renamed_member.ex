@@ -1,8 +1,9 @@
 defmodule AshJourneys.Test.RenamedMember do
   @moduledoc """
   Fixture: `AshJourneys.Test.Member`'s surface after a rename: the same table and
-  row actions, titled "Staff", with deactivate labelled "Suspend". A journey
-  approved against `Member` resolves other text on it.
+  row actions, titled "Staff", with deactivate labelled "Suspend", and both translated
+  in the French catalog, as a rename ships with its translation. A journey approved
+  against `Member` resolves other text on it.
   """
 
   use Ash.Resource,

@@ -224,6 +224,12 @@ approvable:
 - the run is of another declaration than the current one;
 - a text it recorded is not what the journey resolves to now, so no page would
   name a label its figures do not show;
+- in a locale other than Gettext's default locale (the one the msgids are written
+  in), a prose text it recorded (title, goal, outcome, a `say` or `note`) is what
+  the default locale says there, around the labels the run showed, or every `ui/1`
+  label is the default locale's: a missing catalog or locale mapping would
+  otherwise publish a translated page in the source language. A text the run did
+  not record, or a default-locale text that does not resolve, is a refusal too;
 - the run is from a browser build other than the one the lock pins. The first
   approval pins the build it ran on; moving the pin is an edit to the lock.
 
