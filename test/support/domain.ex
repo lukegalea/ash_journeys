@@ -5,5 +5,11 @@ defmodule AshJourneys.Test.Domain do
   resources do
     resource AshJourneys.Test.Member
     resource AshJourneys.Test.RenamedMember
+
+    resource AshJourneys.Test.JourneyGuide do
+      define :guides, action: :read, args: [:locale]
+      define :guides_for_surface, action: :for_surface, args: [:surface, :locale]
+      define :guide, action: :get, args: [:id, :locale]
+    end
   end
 end

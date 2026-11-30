@@ -1,0 +1,325 @@
+defmodule AshJourneys.Index do
+  @moduledoc """
+  The declared journeys as data a reader can look up: what each one references,
+  which ones walk a surface, and which run proves each one in a locale.
+
+  In-app help, "How do I…" on a surface and agent tools ask the same three
+  questions: which journeys walk this surface (`for_surface/2`), what does one say
+  (`guide/5`), and which run proves it (`status/5`). Every function is pure data
+  over the declared journeys (`AshJourneys.Lock.declared/1`) and the lock
+  (`AshJourneys.Lock`); none reads a run in progress.
+
+  ## The rule
+
+  A journey says something only in a locale an approved run still proves it in
+  (`AshJourneys.Lock.verify/6`). `status/5` is that verdict. `guide/5` gives a
+  journey's title, goal, outcome and steps only when it is proven, and then
+  takes the text from what the approved run recorded (`AshJourneys.Manifest`'s
+  `texts`), which `verify/6` has just checked still resolves the same. A journey
+  that is not proven gives its id, kind, surfaces, status and the reasons, and
+  nothing it would say.
+
+  The commit a proof names is the one the approved run's manifest recorded, never
+  the repository's current state: nothing here reads git.
+  """
+
+  alias AshJourneys.{Info, Lock, Manifest, SurfaceLookup}
+
+  @typedoc "A declared journey, as `AshJourneys.Lock.declared/1` gives each one."
+  @type journey :: %{
+          required(:module) => module(),
+          required(:ir) => map(),
+          optional(atom()) => term()
+        }
+
+  @typedoc """
+  What a journey references (`references/1`). Surface, table and row action ids
+  are the IR's strings.
+
+    * `opens`: the surfaces a step opens;
+    * `lands_on`: the surfaces a step expects its persona to land on;
+    * `acts_on`: the surfaces a step performs a row action on;
+    * `surfaces`: all three, once each;
+    * `tables`: the tables a figure frames or a row action belongs to;
+    * `row_actions`: each row action with its table, and the Ash resource and
+      action it runs, from the surface's A2UI manifest.
+
+  Every list is sorted and holds each item once.
+  """
+  @type references :: %{
+          opens: [String.t()],
+          lands_on: [String.t()],
+          acts_on: [String.t()],
+          surfaces: [String.t()],
+          tables: [%{surface: String.t(), table: String.t()}],
+          row_actions: [
+            %{
+              surface: String.t(),
+              id: String.t(),
+              table: String.t(),
+              resource: module(),
+              action: atom()
+            }
+          ]
+        }
+
+  @typedoc "Which approved run proves a journey in a locale, from its manifest."
+  @type proof :: %{
+          commit: String.t(),
+          run_id: String.t(),
+          browser: %{name: String.t(), version: String.t()},
+          locale: String.t()
+        }
+
+  @typedoc """
+  A journey's verdict in a locale: proven, with the run that proves it, or not,
+  with `AshJourneys.Lock.verify/6`'s refusal and reasons.
+  """
+  @type status :: {:proven, proof()} | {:not_proven, Lock.refusal(), [String.t()]}
+
+  @typedoc """
+  A journey in one locale, as a guide shows it (`guide/5`). `title`, `goal`,
+  `outcome` and `steps` are `nil` unless `status` is `:proven`, and `proof` is
+  `nil` unless it is; `reasons` is `[]` when it is.
+  """
+  @type guide :: %{
+          id: String.t(),
+          kind: atom(),
+          locale: String.t(),
+          surfaces: [String.t()],
+          status: :proven | Lock.refusal(),
+          reasons: [String.t()],
+          proof: proof() | nil,
+          title: String.t() | nil,
+          goal: String.t() | nil,
+          outcome: String.t() | nil,
+          steps: [step()] | nil
+        }
+
+  @typedoc """
+  One step of a proven guide: its narration as the approved run recorded it (a
+  `say` with its `ui/1` labels filled in, and those labels by binding name; a
+  `note` with its kind), and its figures by the digest of the approved file
+  (`file_sha256`), which is also the name `mix ash_journeys.export` publishes it
+  under.
+  """
+  @type step :: %{
+          name: String.t(),
+          as: String.t(),
+          surface: String.t() | nil,
+          narration: [
+            %{type: :say, text: String.t(), labels: %{String.t() => String.t()}}
+            | %{type: :note, kind: atom(), text: String.t()}
+          ],
+          figures: [
+            %{name: String.t(), digest: String.t(), width: pos_integer(), height: pos_integer()}
+          ]
+        }
+
+  @doc """
+  What `journey` references. Row actions are resolved through the surface's A2UI
+  manifest (`AshA2ui.Manifest`), so ash_a2ui must be loaded for a journey that
+  names any; a row action the surface no longer has is an error, never a missing
+  reference.
+  """
+  @spec references(journey()) :: {:ok, references()} | {:error, [String.t()]}
+  def references(%{module: module, ir: ir}) do
+    registry = Info.surface_registry(module)
+
+    {row_actions, problems} =
+      ir
+      |> body()
+      |> Enum.filter(&(&1["type"] == "row_action"))
+      |> Enum.uniq_by(&{&1["surface"], &1["id"]})
+      |> Enum.map(&row_action(&1, registry))
+      |> Enum.split_with(&match?({:ok, _}, &1))
+
+    case problems do
+      [] ->
+        row_actions = row_actions |> Enum.map(&elem(&1, 1)) |> Enum.sort()
+        %{opens: opens, lands_on: lands_on, acts_on: acts_on} = surface_refs(ir)
+
+        framed =
+          for %{"type" => "figure", "frame" => %{"type" => "table"} = frame} <- body(ir),
+              do: %{surface: frame["surface"], table: frame["table"]}
+
+        tables = for action <- row_actions, do: %{surface: action.surface, table: action.table}
+
+        {:ok,
+         %{
+           opens: opens,
+           lands_on: lands_on,
+           acts_on: acts_on,
+           surfaces: Enum.sort(Enum.uniq(opens ++ lands_on ++ acts_on)),
+           tables: Enum.sort(Enum.uniq(framed ++ tables)),
+           row_actions: row_actions
+         }}
+
+      problems ->
+        {:error, Enum.flat_map(problems, &elem(&1, 1))}
+    end
+  end
+
+  defp row_action(%{"surface" => surface, "id" => id}, registry) do
+    with {:ok, surface_id} <- surface_id(surface),
+         {:ok, manifest} <- SurfaceLookup.manifest(registry, surface_id, []),
+         {:ok, action} <- SurfaceLookup.row_action(manifest, id, surface_id) do
+      {:ok,
+       %{
+         surface: surface,
+         id: id,
+         table: action.table,
+         resource: action.resource,
+         action: action.ash_action
+       }}
+    else
+      {:error, problem} -> {:error, ["row action #{id}: #{problem}"]}
+    end
+  end
+
+  # A surface id in an IR names a registered surface, so its atom exists.
+  defp surface_id(surface) when is_binary(surface) do
+    {:ok, String.to_existing_atom(surface)}
+  rescue
+    ArgumentError -> {:error, "#{inspect(surface)} is not a surface"}
+  end
+
+  defp surface_id(nil), do: {:error, "its persona has no surface open"}
+
+  @doc """
+  The ids of the `declared` journeys that open, land on or act on `surface` (an
+  id, as an atom or a string), sorted.
+  """
+  @spec for_surface(Lock.declared(), atom() | String.t()) :: [String.t()]
+  def for_surface(declared, surface) do
+    surface = to_string(surface)
+
+    for {id, %{ir: ir}} <- Enum.sort(declared), surface in surfaces(ir), do: id
+  end
+
+  @doc "The surfaces a journey's IR opens, lands on or acts on, sorted."
+  @spec surfaces(map()) :: [String.t()]
+  def surfaces(ir) do
+    %{opens: opens, lands_on: lands_on, acts_on: acts_on} = surface_refs(ir)
+    Enum.sort(Enum.uniq(opens ++ lands_on ++ acts_on))
+  end
+
+  defp surface_refs(ir) do
+    refs = for item <- body(ir), ref = surface_ref(item), ref != nil, do: ref
+
+    Map.new([:opens, :lands_on, :acts_on], fn how ->
+      {how, for({^how, surface} <- refs, uniq: true, do: surface) |> Enum.sort()}
+    end)
+  end
+
+  defp surface_ref(%{"type" => "open", "surface" => surface}), do: {:opens, surface}
+
+  defp surface_ref(%{"type" => "expect", "lands_on" => surface}) when surface != nil,
+    do: {:lands_on, surface}
+
+  defp surface_ref(%{"type" => "row_action", "surface" => surface}) when surface != nil,
+    do: {:acts_on, surface}
+
+  defp surface_ref(_item), do: nil
+
+  defp body(ir), do: for(step <- ir["steps"], item <- step["body"], do: item)
+
+  @doc """
+  Whether `journey` is proven in `locale` under the project root `root`, by the
+  approved run `lock` names (`AshJourneys.Lock.verify/6`, with its text check
+  always on). The proof is read from that run's manifest. `opts`:
+  `:manifest_opts`, the `AshA2ui.Manifest` options the surfaces render with.
+  """
+  @spec status(Path.t(), Lock.t(), journey(), String.t(), keyword()) :: status()
+  def status(root, lock, journey, locale, opts \\ []) do
+    case verify(root, lock, journey, locale, opts) do
+      {:ok, _entry, manifest} -> {:proven, proof(manifest)}
+      {:error, refusal, reasons} -> {:not_proven, refusal, reasons}
+    end
+  end
+
+  defp verify(root, lock, %{ir: ir} = journey, locale, opts) do
+    Lock.verify(root, lock, ir["id"], journey, locale, Keyword.take(opts, [:manifest_opts]))
+  end
+
+  defp proof(%Manifest{} = manifest) do
+    %{
+      commit: manifest.commit,
+      run_id: manifest.run_id,
+      browser: Map.take(manifest.browser, [:name, :version]),
+      locale: manifest.locale
+    }
+  end
+
+  @doc """
+  `journey` in `locale` as a guide shows it (the `t:guide/0` type), under the
+  project root `root`. Options are `status/5`'s.
+  """
+  @spec guide(Path.t(), Lock.t(), journey(), String.t(), keyword()) :: guide()
+  def guide(root, lock, %{ir: ir} = journey, locale, opts \\ []) do
+    base = %{
+      id: ir["id"],
+      kind: String.to_existing_atom(ir["kind"]),
+      locale: locale,
+      surfaces: surfaces(ir),
+      proof: nil,
+      title: nil,
+      goal: nil,
+      outcome: nil,
+      steps: nil
+    }
+
+    case verify(root, lock, journey, locale, opts) do
+      {:ok, entry, %Manifest{texts: texts} = manifest} ->
+        Map.merge(base, %{
+          status: :proven,
+          reasons: [],
+          proof: proof(manifest),
+          title: texts["title"],
+          goal: texts["goal"],
+          outcome: texts["outcome"],
+          steps: Enum.map(ir["steps"], &step(&1, texts, entry))
+        })
+
+      {:error, refusal, reasons} ->
+        Map.merge(base, %{status: refusal, reasons: reasons})
+    end
+  end
+
+  defp step(step, texts, entry) do
+    name = step["name"]
+
+    %{
+      name: name,
+      as: step["as"],
+      surface: step["surface"],
+      narration:
+        step["narration"]
+        |> Enum.with_index(1)
+        |> Enum.map(fn {item, n} -> narration(item, texts, "#{name}.narration.#{n}", name) end),
+      figures:
+        for %{"type" => "figure", "name" => figure} <- step["body"] do
+          approved = Map.fetch!(entry.figures, Manifest.figure_key(name, figure))
+
+          %{
+            name: figure,
+            digest: approved.file_sha256,
+            width: approved.width,
+            height: approved.height
+          }
+        end
+    }
+  end
+
+  defp narration(%{"type" => "say", "bindings" => bindings}, texts, key, step) do
+    %{
+      type: :say,
+      text: Map.fetch!(texts, key),
+      labels:
+        Map.new(bindings, fn {name, _ref} -> {name, Map.fetch!(texts, "#{step}.ui.#{name}")} end)
+    }
+  end
+
+  defp narration(%{"type" => "note", "kind" => kind}, texts, key, _step),
+    do: %{type: :note, kind: String.to_existing_atom(kind), text: Map.fetch!(texts, key)}
+end

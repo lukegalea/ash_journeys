@@ -176,6 +176,39 @@ masked regions magenta (`AshJourneys.Export.capture_mask_color/0`); published
 figures show them in a neutral grey, and a figure with no masked pixel is the
 approved file byte for byte.
 
+## In-app help and agent answers
+
+`AshJourneys.Index` answers, as plain data, what in-app help and agent tools ask:
+
+| Function | Answers |
+|---|---|
+| `for_surface(declared, surface)` | The journeys that open, land on or act on a surface. |
+| `references(journey)` | A journey's surfaces (opened, landed on, acted on), the tables it frames or acts in, and each row action with the Ash resource and action it runs, from the surface's A2UI manifest. |
+| `status(root, lock, journey, locale)` | `{:proven, %{commit:, run_id:, browser:, locale:}}` from the approved run's manifest, or `{:not_proven, refusal, reasons}` from `AshJourneys.Lock.verify/6`. |
+| `guide(root, lock, journey, locale)` | The journey in a locale as a guide shows it: its title, goal, outcome and steps (narration as the approved run recorded it, figures by digest) only when it is proven. |
+
+The same rule holds: a journey that is not proven in a locale says nothing there,
+and a proof names the commit its approved run recorded, not the current one.
+
+`AshJourneys.JourneyGuide` is a resource fragment over the index, for a host that
+serves guides through Ash (and so through its policies and APIs):
+
+```elixir
+defmodule MyApp.Help.JourneyGuide do
+  use MyApp.Resource,
+    domain: MyApp.Help,
+    data_layer: Ash.DataLayer.Simple,
+    fragments: [AshJourneys.JourneyGuide]
+
+  # policies and tenancy are the host's
+end
+```
+
+Its read actions are `:read` (locale), `:for_surface` (surface, locale) and `:get`
+(id, locale). They read the journeys `config :ash_journeys, journeys: [...]` names,
+and the lock under `config :ash_journeys, root: :my_app` (the application's
+directory) or a path, and apply the query's filter, sort and limit.
+
 ## Cucumber Messages
 
 `mix ash_journeys.export.messages tmp/journeys/runs/<run-id>` writes one run as a
