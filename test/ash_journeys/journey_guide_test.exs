@@ -16,8 +16,8 @@ defmodule AshJourneys.JourneyGuideTest do
     root = Runs.root(context)
     declared = Runs.declared()
 
-    for locale <- ["en", "fr"], do: Runs.write!(root, declared, "r1", @journey, locale)
-    assert {:ok, _} = Approval.approve(root, "r1", declared)
+    for locale <- ["en", "fr"], do: Runs.write!(root, declared, "ci-1", @journey, locale)
+    assert {:ok, _} = Approval.approve(root, "ci-1", declared, ci: Runs.ci())
 
     Application.put_env(:ash_journeys, :journeys, [AshJourneys.Test.Offboarding])
     Application.put_env(:ash_journeys, :root, root)
@@ -38,7 +38,7 @@ defmodule AshJourneys.JourneyGuideTest do
 
     assert %JourneyGuide{id: @journey, locale: "en", status: :proven, reasons: []} = revoke
     assert revoke.title == "Revoke a leaver's access"
-    assert revoke.proof.run_id == "r1"
+    assert revoke.proof.run_id == "ci-1"
     assert length(revoke.steps) == 4
 
     assert [%JourneyGuide{id: @journey, title: "Révoquer l'accès d'une personne qui part"}] =
@@ -65,6 +65,15 @@ defmodule AshJourneys.JourneyGuideTest do
 
     assert {:error, %Ash.Error.Invalid{}} = Domain.guide("remove_a_person", "fr")
     assert {:error, %Ash.Error.Invalid{}} = Domain.guide("no_such_journey", "en")
+  end
+
+  test "a run whose CI job the lock does not record is unrecorded, with no proof", %{root: root} do
+    Runs.downgrade_lock!(root)
+
+    assert %JourneyGuide{status: :unrecorded, reasons: [reason], proof: nil, steps: nil} =
+             Domain.guide!(@journey, "en")
+
+    assert reason =~ "CI provenance unrecorded"
   end
 
   test "the query's filter, sort and limit apply, so a policy's filter would" do

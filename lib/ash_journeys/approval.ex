@@ -2,8 +2,12 @@ defmodule AshJourneys.Approval do
   @moduledoc """
   Publishing a run: the checks `mix ash_journeys.approve` makes, and what it writes.
 
-  `approve/3` publishes every journey and locale of one run, or none of them. A
-  candidate is approvable only when all of these hold (`check/3`):
+  `approve/4` publishes every journey and locale of one run, or none of them. The
+  run is approvable only from CI (`AshJourneys.CiJob`): its id is
+  `ci-<CI run id>`, its manifests record one commit, and the CI job that walked the
+  journeys concluded `success` on its first attempt, on that commit's tree.
+  Cancelled sibling jobs, or a cancelled run, do not stop it. A candidate is
+  approvable only when all of these hold too (`check/4`):
 
     * its manifest reads (`AshJourneys.Manifest.read/1`) and sits in the run,
       journey and locale directory it names;
@@ -30,15 +34,16 @@ defmodule AshJourneys.Approval do
 
   Each candidate's manifest and figures are copied byte for byte to
   `priv/journeys/<locale>/<journey>/`, replacing what was there, and its lock entry
-  records their exact hashes. A candidate is **kept** instead, leaving the
-  approved run in place, when that run already proves the same declaration on the
-  same build and every figure's raster matches it within the lock's tolerance:
+  records their exact hashes and the CI job the run came from. A candidate is
+  **kept** instead, leaving the approved run in place, when that run already
+  proves the same declaration on the same build, the lock records the CI job it
+  came from, and every figure's raster matches it within the lock's tolerance:
   re-shooting an unchanged journey then changes no committed file. A run that
   resolved any text differently is approved whole instead. Approval never
   mixes figures from two runs, and never records a hash its files do not have.
   """
 
-  alias AshJourneys.{Json, L10n, Lock, Manifest, Raster, Run}
+  alias AshJourneys.{CiJob, Json, L10n, Lock, Manifest, Raster, Run}
   alias AshJourneys.Manifest.{Figure, Step}
 
   @typedoc "How a figure compares with the approved run's."
@@ -59,32 +64,39 @@ defmodule AshJourneys.Approval do
 
   @doc """
   Approves run `run_id` under the project root `root` against the journeys
-  `declared` (`AshJourneys.Lock.declared/1`). Writes nothing unless every candidate
-  is approvable. `opts[:manifest_opts]` are the `AshA2ui.Manifest` options the
-  surfaces render with, for resolving the journeys' labels (`check/4`).
+  `declared` (`AshJourneys.Lock.declared/1`). Writes nothing unless the run's CI
+  job and every candidate are approvable.
+
+  `opts[:ci]` (required) looks up the CI job of the run (`t:AshJourneys.CiJob.lookup/0`;
+  `mix ash_journeys.approve` passes `AshJourneys.CiJob.fetch/4`). It is called once,
+  with the CI run id the run id names and the commit the run's manifests record.
+  `opts[:manifest_opts]` are the `AshA2ui.Manifest` options the surfaces render
+  with, for resolving the journeys' labels (`check/4`).
   """
   @spec approve(Path.t(), String.t(), Lock.declared(), keyword()) ::
-          {:ok, %{run: String.t(), pinned: Lock.build() | nil, results: [result()]}}
+          {:ok,
+           %{run: String.t(), ci: CiJob.t(), pinned: Lock.build() | nil, results: [result()]}}
           | {:error, [String.t()]}
   def approve(root, run_id, declared, opts \\ []) do
     with {:ok, lock} <- Lock.read(root),
          {:ok, candidates} <- Run.load(root, run_id),
-         :ok <- approvable(candidates, declared, lock, opts) do
+         {:ok, ci} <- approvable(run_id, candidates, declared, lock, opts) do
       build = candidates |> hd() |> Map.fetch!(:manifest) |> build()
       results = Enum.map(candidates, &decide(root, &1, lock, build))
-      journeys = Enum.reduce(results, lock.journeys, &record(root, &1, &2))
+      journeys = Enum.reduce(results, lock.journeys, &record(root, &1, ci, &2))
       Lock.write!(%{lock | browser: lock.browser || build, journeys: journeys}, root)
 
       {:ok,
        %{
          run: run_id,
+         ci: ci,
          pinned: if(lock.browser, do: nil, else: build),
          results: Enum.map(results, &Map.drop(&1, [:candidate]))
        }}
     end
   end
 
-  defp approvable(candidates, declared, lock, opts) do
+  defp approvable(run_id, candidates, declared, lock, opts) do
     builds =
       for %{manifest: %Manifest{} = manifest} <- candidates, uniq: true, do: build(manifest)
 
@@ -95,11 +107,53 @@ defmodule AshJourneys.Approval do
         ],
         else: []
 
-    case mixed ++ Enum.flat_map(candidates, &check(&1, declared, lock, opts)) do
-      [] -> :ok
+    {ci, ci_problems} = ci_job(run_id, candidates, opts)
+
+    case ci_problems ++ mixed ++ Enum.flat_map(candidates, &check(&1, declared, lock, opts)) do
+      [] -> {:ok, ci}
       problems -> {:error, problems}
     end
   end
+
+  # The run's CI job, and every reason it does not let the run be approved. A run
+  # whose job could not be looked up is not approvable: a lookup that fails is a
+  # problem, never a pass.
+  defp ci_job(run_id, candidates, opts) do
+    commits = for %{manifest: %Manifest{commit: commit}} <- candidates, uniq: true, do: commit
+
+    with {:ok, lookup} <- lookup(opts),
+         {:ok, ci_run} <- CiJob.run_id(run_id),
+         {:ok, commit} <- one_commit(commits),
+         {:ok, %CiJob{} = job} <- lookup.(ci_run, commit) do
+      {job, CiJob.problems(job, run_id)}
+    else
+      {:error, problems} when is_list(problems) and problems != [] -> {nil, problems}
+      {:error, :no_manifest} -> {nil, []}
+      other -> {nil, ["the CI lookup answered #{inspect(other)}, not a CI job"]}
+    end
+  end
+
+  defp lookup(opts) do
+    case Keyword.fetch(opts, :ci) do
+      {:ok, lookup} when is_function(lookup, 2) ->
+        {:ok, lookup}
+
+      _missing ->
+        {:error, ["no CI lookup was given (opts[:ci]); a run is approved only from its CI job"]}
+    end
+  end
+
+  # With no manifest that reads, the candidates' own problems say why.
+  defp one_commit([]), do: {:error, :no_manifest}
+  defp one_commit([commit]), do: {:ok, commit}
+
+  defp one_commit(commits),
+    do:
+      {:error,
+       [
+         "the run's manifests record #{length(commits)} commits (#{Enum.join(commits, ", ")}); " <>
+           "one CI job tests one commit"
+       ]}
 
   defp decide(root, candidate, lock, build) do
     manifest = candidate.manifest
@@ -108,6 +162,7 @@ defmodule AshJourneys.Approval do
 
     kept? =
       approved != nil and approved.hash == manifest.declaration_hash and approved.browser == build and
+        CiJob.problems(approved.ci, approved.run) == [] and
         same_texts?(root, manifest) and
         Enum.all?(figures, fn {_key, comparison} -> unchanged?(comparison) end)
 
@@ -133,9 +188,9 @@ defmodule AshJourneys.Approval do
   defp unchanged?({:within_tolerance, _diff}), do: true
   defp unchanged?(_comparison), do: false
 
-  defp record(_root, %{outcome: :kept}, journeys), do: journeys
+  defp record(_root, %{outcome: :kept}, _ci, journeys), do: journeys
 
-  defp record(root, %{candidate: %{manifest: manifest, dir: dir}}, journeys) do
+  defp record(root, %{candidate: %{manifest: manifest, dir: dir}}, ci, journeys) do
     target = Lock.approved_dir(root, manifest.locale, manifest.journey)
     File.rm_rf!(target)
     File.mkdir_p!(target)
@@ -160,6 +215,7 @@ defmodule AshJourneys.Approval do
       hash: manifest.declaration_hash,
       environment: manifest.environment,
       browser: build(manifest),
+      ci: ci,
       manifest_sha256: Json.sha256(manifest_bytes),
       figures: figures
     }

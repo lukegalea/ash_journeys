@@ -20,9 +20,9 @@ defmodule AshJourneys.IndexTest do
     %{root: Runs.root(context), declared: Runs.declared()}
   end
 
-  defp approve!(root, declared, run_id \\ "r1", units \\ [{@journey, "en"}], opts \\ []) do
+  defp approve!(root, declared, run_id \\ "ci-1", units \\ [{@journey, "en"}], opts \\ []) do
     for {id, locale} <- units, do: Runs.write!(root, declared, run_id, id, locale, opts)
-    assert {:ok, _} = Approval.approve(root, run_id, declared)
+    assert {:ok, _} = Approval.approve(root, run_id, declared, ci: Runs.ci())
     {:ok, lock} = Lock.read(root)
     lock
   end
@@ -179,7 +179,7 @@ defmodule AshJourneys.IndexTest do
 
       proof = %{
         commit: @commit,
-        run_id: "r1",
+        run_id: "ci-1",
         browser: %{name: "chromium", version: "141.0.7390.37"},
         locale: "en"
       }
@@ -242,7 +242,7 @@ defmodule AshJourneys.IndexTest do
     end
 
     test "in French, the guide is in French", %{root: root, declared: declared} do
-      lock = approve!(root, declared, "r1", [{@journey, "en"}, {@journey, "fr"}])
+      lock = approve!(root, declared, "ci-1", [{@journey, "en"}, {@journey, "fr"}])
       guide = Index.guide(root, lock, declared[@journey], "fr")
 
       assert guide.status == :proven
@@ -260,7 +260,7 @@ defmodule AshJourneys.IndexTest do
       git!(root, ["init", "--quiet"])
       first = commit!(root, "a")
 
-      lock = approve!(root, declared, "r1", [{@journey, "en"}], edit: &%{&1 | commit: first})
+      lock = approve!(root, declared, "ci-1", [{@journey, "en"}], edit: &%{&1 | commit: first})
       assert {:proven, %{commit: ^first}} = Index.status(root, lock, declared[@journey], "en")
 
       moved = commit!(root, "b")

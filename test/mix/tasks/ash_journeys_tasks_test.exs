@@ -11,6 +11,8 @@ defmodule Mix.Tasks.AshJourneysTasksTest do
     root = Runs.root(context)
     previous = Application.get_env(:ash_journeys, :journeys)
     Application.put_env(:ash_journeys, :journeys, [AshJourneys.Test.Offboarding])
+    Application.put_env(:ash_journeys, :ci_job, "Journeys")
+    Runs.fake_gh!(root, Map.merge(Runs.github(1), Runs.github(2)))
     Mix.shell(Mix.Shell.Process)
     cwd = File.cwd!()
     File.cd!(root)
@@ -18,6 +20,7 @@ defmodule Mix.Tasks.AshJourneysTasksTest do
     on_exit(fn ->
       File.cd!(cwd)
       Mix.shell(Mix.Shell.IO)
+      Application.delete_env(:ash_journeys, :ci_job)
 
       if previous,
         do: Application.put_env(:ash_journeys, :journeys, previous),
@@ -39,11 +42,27 @@ defmodule Mix.Tasks.AshJourneysTasksTest do
     root: root,
     declared: declared
   } do
-    Runs.write!(root, declared, "r1", @journey, "en")
+    Runs.write!(root, declared, "ci-1", @journey, "en")
 
-    Mix.Task.rerun("ash_journeys.approve", ["r1"])
-    assert output() =~ "pinned chromium 141.0.7390.37 in the lock"
+    Mix.Task.rerun("ash_journeys.approve", ["ci-1"])
+    message = output()
+    assert message =~ "pinned chromium 141.0.7390.37 in the lock"
+
+    assert message =~
+             ~s(from "Journeys" \(job 12 of CI run 1\): success on attempt 1, tree #{Runs.tree()})
+
     assert File.exists?(Path.join(root, "priv/journeys/en/#{@journey}/manifest.json"))
+
+    assert {:ok, %{journeys: %{@journey => %{"en" => %{ci: ci}}}}} = Lock.read(root)
+
+    assert ci == %AshJourneys.CiJob{
+             run_id: 1,
+             job: "Journeys",
+             job_id: 12,
+             conclusion: "success",
+             attempt: 1,
+             tree: Runs.tree()
+           }
 
     Mix.Task.rerun("ash_journeys.lock", ["--check"])
     message = output()
@@ -54,8 +73,8 @@ defmodule Mix.Tasks.AshJourneysTasksTest do
 
   test "lock --check fails when a declaration is newer than its approved run, and plain lock does not",
        %{root: root, declared: declared} do
-    Runs.write!(root, declared, "r1", @journey, "en")
-    Mix.Task.rerun("ash_journeys.approve", ["r1"])
+    Runs.write!(root, declared, "ci-1", @journey, "en")
+    Mix.Task.rerun("ash_journeys.approve", ["ci-1"])
     _ = output()
 
     {:ok, lock} = Lock.read(root)
@@ -90,10 +109,12 @@ defmodule Mix.Tasks.AshJourneysTasksTest do
     root: root,
     declared: declared
   } do
-    Runs.write!(root, declared, "r1", @journey, "en", edit: &%{&1 | status: :failed, retries: 1})
+    Runs.write!(root, declared, "ci-1", @journey, "en",
+      edit: &%{&1 | status: :failed, retries: 1}
+    )
 
-    error = assert_raise Mix.Error, fn -> Mix.Task.rerun("ash_journeys.approve", ["r1"]) end
-    assert error.message =~ "run r1 is not approvable"
+    error = assert_raise Mix.Error, fn -> Mix.Task.rerun("ash_journeys.approve", ["ci-1"]) end
+    assert error.message =~ "run ci-1 is not approvable"
     assert error.message =~ "  #{@journey}/en: the run failed"
     assert error.message =~ "  #{@journey}/en: the run needed 1 retry"
     refute File.exists?(Lock.path(root))
@@ -103,8 +124,8 @@ defmodule Mix.Tasks.AshJourneysTasksTest do
     root: root,
     declared: declared
   } do
-    Runs.write!(root, declared, "r1", @journey, "en")
-    Mix.Task.rerun("ash_journeys.approve", ["r1"])
+    Runs.write!(root, declared, "ci-1", @journey, "en")
+    Mix.Task.rerun("ash_journeys.approve", ["ci-1"])
     _ = output()
 
     rasters = %{
@@ -112,8 +133,8 @@ defmodule Mix.Tasks.AshJourneysTasksTest do
       | "find_the_person.people" => Runs.raster(40, 30, [], <<0, 0, 0, 255>>)
     }
 
-    Runs.write!(root, declared, "r2", @journey, "en", rasters: rasters)
-    Mix.Task.rerun("ash_journeys.impact", ["r2"])
+    Runs.write!(root, declared, "ci-2", @journey, "en", rasters: rasters)
+    Mix.Task.rerun("ash_journeys.impact", ["ci-2"])
     message = output()
     assert message =~ "#{@journey} en: approvable"
 
@@ -121,19 +142,19 @@ defmodule Mix.Tasks.AshJourneysTasksTest do
              "find_the_person.people: changed (1200 px, channel delta up to 60 in 40x30 at 0,0)"
 
     assert message =~
-             "side by side: tmp/journeys/impact/r2/#{@journey}/en/find_the_person.people.png"
+             "side by side: tmp/journeys/impact/ci-2/#{@journey}/en/find_the_person.people.png"
 
     assert {:ok, %Raster{}} =
              Raster.decode(
-               File.read!("tmp/journeys/impact/r2/#{@journey}/en/find_the_person.people.png")
+               File.read!("tmp/journeys/impact/ci-2/#{@journey}/en/find_the_person.people.png")
              )
 
-    Runs.write!(root, declared, "r3", @journey, "en",
+    Runs.write!(root, declared, "ci-3", @journey, "en",
       edit: &Runs.step(&1, "deactivate", fn s -> %{s | attempts: 2} end)
     )
 
-    assert_raise Mix.Error, ~r/run r3 is not approvable/, fn ->
-      Mix.Task.rerun("ash_journeys.impact", ["r3"])
+    assert_raise Mix.Error, ~r/run ci-3 is not approvable/, fn ->
+      Mix.Task.rerun("ash_journeys.impact", ["ci-3"])
     end
 
     assert output() =~ "refused: #{@journey}/en: step deactivate took 2 attempts"
@@ -151,5 +172,66 @@ defmodule Mix.Tasks.AshJourneysTasksTest do
     assert_raise Mix.Error, ~r/usage: mix ash_journeys.lock/, fn ->
       Mix.Task.rerun("ash_journeys.lock", ["--fix"])
     end
+  end
+
+  describe "approve looks up the run's CI job" do
+    test "and refuses a run whose job was run again, writing nothing", %{
+      root: root,
+      declared: declared
+    } do
+      Runs.fake_gh!(root, Runs.github(3, %{"run_attempt" => 2}))
+      Runs.write!(root, declared, "ci-3", @journey, "en")
+
+      error = assert_raise Mix.Error, fn -> Mix.Task.rerun("ash_journeys.approve", ["ci-3"]) end
+      assert error.message =~ "run ci-3 is not approvable"
+
+      assert error.message =~
+               ~s(the CI job "Journeys" \(job 12 of CI run 3\) concluded on attempt 2; ) <>
+                 "only a job that passed on its first attempt is approvable"
+
+      refute File.exists?(Lock.path(root))
+    end
+
+    test "and refuses a run whose job cannot be read", %{root: root, declared: declared} do
+      Runs.write!(root, declared, "ci-4", @journey, "en")
+
+      error = assert_raise Mix.Error, fn -> Mix.Task.rerun("ash_journeys.approve", ["ci-4"]) end
+      assert error.message =~ "gh api repos/{owner}/{repo}/actions/runs/4 exited 1"
+      refute File.exists?(Lock.path(root))
+    end
+
+    test "and refuses a run that is not from CI", %{root: root, declared: declared} do
+      Runs.write!(root, declared, "local-abc", @journey, "en")
+
+      error =
+        assert_raise Mix.Error, fn -> Mix.Task.rerun("ash_journeys.approve", ["local-abc"]) end
+
+      assert error.message =~ "run local-abc is not a CI run"
+      refute File.exists?(Lock.path(root))
+    end
+
+    test "and stops when no CI job is configured", %{root: root, declared: declared} do
+      Application.delete_env(:ash_journeys, :ci_job)
+      Runs.write!(root, declared, "ci-1", @journey, "en")
+
+      assert_raise Mix.Error, ~r/name the CI job that walks the journeys/, fn ->
+        Mix.Task.rerun("ash_journeys.approve", ["ci-1"])
+      end
+
+      refute File.exists?(Lock.path(root))
+    end
+  end
+
+  test "lock reports a run approved before the lock recorded its CI job as unrecorded, and --check passes",
+       %{root: root, declared: declared} do
+    Runs.write!(root, declared, "ci-1", @journey, "en")
+    Mix.Task.rerun("ash_journeys.approve", ["ci-1"])
+    _ = output()
+    Runs.downgrade_lock!(root)
+
+    Mix.Task.rerun("ash_journeys.lock", ["--check"])
+    message = output()
+    assert message =~ "unrecorded  #{@journey} en: CI provenance unrecorded"
+    refute message =~ "current"
   end
 end

@@ -7,7 +7,7 @@ defmodule AshJourneys.ManifestTest do
   setup context do
     declared = Runs.declared()
     rasters = Runs.rasters(declared, "revoke_a_leavers_access")
-    manifest = Runs.manifest(declared, "r1", "revoke_a_leavers_access", "en", rasters)
+    manifest = Runs.manifest(declared, "ci-1", "revoke_a_leavers_access", "en", rasters)
     %{root: Runs.root(context), manifest: manifest, json: Manifest.to_json(manifest)}
   end
 

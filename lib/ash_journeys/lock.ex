@@ -8,7 +8,7 @@ defmodule AshJourneys.Lock do
   byte as shot). Its shape:
 
       {
-        "format": 1,
+        "format": 2,
         "browser": {"name": "chromium", "version": "141.0.7390.37"},
         "tolerance": {"pixels": 32, "channel_delta": 64},
         "journeys": {
@@ -17,6 +17,10 @@ defmodule AshJourneys.Lock do
               "run": "…", "commit": "…", "version": 1, "hash": "<IR hash>",
               "environment": "test",
               "browser": {"name": "chromium", "version": "141.0.7390.37"},
+              "ci": {
+                "run_id": 123, "job": "Journeys", "job_id": 456,
+                "conclusion": "success", "attempt": 1, "tree": "<git tree>"
+              },
               "manifest_sha256": "…",
               "figures": {
                 "find_the_person.people": {
@@ -33,6 +37,13 @@ defmodule AshJourneys.Lock do
       The first approval into an empty lock pins the build it ran on. Moving the
       pin is an edit to this file, reviewed like any other, after which every
       journey needs a run on the new build to be approved again.
+    * `ci` is the CI job the run came from (`AshJourneys.CiJob`): its run, name,
+      id, conclusion and attempt, and the git tree of the commit it tested. A run
+      is approved only from a job that concluded `success` on its first attempt.
+      `null` is a run approved before the lock recorded one ("CI provenance
+      unrecorded"): it proves nothing until a run from CI is approved again. A
+      format 1 lock, which had no `ci`, reads with every entry unrecorded, and is
+      written back as format 2.
     * `tolerance` bounds the raster difference `approve` and `impact` treat as no
       change (`AshJourneys.Raster.within?/2`): the corner anti-aliasing wobble a
       long-lived page can show. It decides only whether a figure changed for
@@ -46,7 +57,8 @@ defmodule AshJourneys.Lock do
 
   alias AshJourneys.{Info, Ir, Json}
 
-  @format 1
+  @format 2
+  @formats [1, 2]
   @file_name "journeys.lock.json"
   @priv "priv/journeys"
   @tolerance %{pixels: 32, channel_delta: 64}
@@ -70,6 +82,7 @@ defmodule AshJourneys.Lock do
           hash: String.t(),
           environment: AshJourneys.Manifest.environment(),
           browser: build(),
+          ci: AshJourneys.CiJob.t() | nil,
           manifest_sha256: String.t(),
           figures: %{String.t() => figure()}
         }
@@ -148,8 +161,9 @@ defmodule AshJourneys.Lock do
   @typedoc """
   The gate's verdict per declared journey and locale (`check/4`). `stale`,
   `altered` and `drifted` fail the gate, each with its reasons; `unapproved` (no
-  approved run yet) and `orphaned` (a lock entry no journey declares any more)
-  are reported and pass.
+  approved run yet), `unrecorded` (an approved run whose CI job the lock does not
+  record, so it proves nothing) and `orphaned` (a lock entry no journey declares
+  any more) are reported and pass.
   """
   @type status :: %{
           current: [{String.t(), String.t()}],
@@ -157,11 +171,12 @@ defmodule AshJourneys.Lock do
           altered: [{String.t(), String.t(), [String.t()]}],
           drifted: [{String.t(), String.t(), [String.t()]}],
           unapproved: [{String.t(), String.t()}],
+          unrecorded: [{String.t(), String.t(), [String.t()]}],
           orphaned: [{String.t(), String.t()}]
         }
 
   @typedoc "Why `verify/6` refused an approved run."
-  @type refusal :: :unapproved | :stale | :altered | :drifted
+  @type refusal :: :unapproved | :unrecorded | :stale | :altered | :drifted
 
   @doc """
   Compares the declared journeys with the approved runs the lock names, under the
@@ -186,7 +201,15 @@ defmodule AshJourneys.Lock do
           do: {id, locale}
 
     Map.merge(
-      %{current: [], stale: [], altered: [], drifted: [], unapproved: [], orphaned: orphaned},
+      %{
+        current: [],
+        stale: [],
+        altered: [],
+        drifted: [],
+        unapproved: [],
+        unrecorded: [],
+        orphaned: orphaned
+      },
       Enum.group_by(statuses, &elem(&1, 0), &elem(&1, 1))
     )
   end
@@ -204,10 +227,13 @@ defmodule AshJourneys.Lock do
     * `:stale` when the declaration's hash is not the one approved, or the run is
       from another browser build than the one the lock pins (after the pin moves,
       every journey needs a run on the new build);
+    * `:unrecorded` when the lock records no CI job for the run ("CI provenance
+      unrecorded"): nothing says it passed CI on its first attempt
+      (`AshJourneys.CiJob`);
     * `:altered` when an approved file is missing or is not the one the lock
       hashed, the entry disagrees with its manifest (run, commit, version,
-      declaration, locale, environment, build or figures), or the manifest no
-      longer passes approval's checks (`AshJourneys.Approval.manifest_problems/5`):
+      declaration, locale, environment, build or figures), its CI record is not
+      one approval accepts, or the manifest no longer passes approval's checks (`AshJourneys.Approval.manifest_problems/5`):
       a hand edit to the lock cannot make another run current;
     * `:drifted` when the journey's text no longer resolves to what the run
       recorded (`AshJourneys.Approval.texts_problems/3`), for example after a
@@ -223,6 +249,7 @@ defmodule AshJourneys.Lock do
 
     with {:ok, entry} <- entry(lock, id, locale),
          :ok <- current(entry, hash, lock),
+         :ok <- ci(entry),
          {:ok, manifest} <- approved_manifest(dir, entry),
          :ok <- consistent(entry, manifest, id, locale),
          :ok <- still_approvable(manifest, dir, id, journey, lock),
@@ -252,6 +279,16 @@ defmodule AshJourneys.Lock do
        ]}
 
   defp current(_entry, _hash, _lock), do: :ok
+
+  defp ci(%{ci: nil, run: run}),
+    do: {:error, :unrecorded, AshJourneys.CiJob.problems(nil, run)}
+
+  defp ci(%{ci: job, run: run}) do
+    case AshJourneys.CiJob.problems(job, run) do
+      [] -> :ok
+      problems -> {:error, :altered, Enum.map(problems, &("the lock's CI record: " <> &1))}
+    end
+  end
 
   defp approved_manifest(dir, entry) do
     files =
@@ -367,11 +404,11 @@ defmodule AshJourneys.Lock do
     File.write!(path, Json.encode!(to_json(lock)))
   end
 
-  @doc "The lock as JSON data."
+  @doc "The lock as JSON data, in the current format whatever format it was read from."
   @spec to_json(t()) :: map()
   def to_json(%__MODULE__{} = lock) do
     %{
-      "format" => lock.format,
+      "format" => @format,
       "browser" => build_json(lock.browser),
       "tolerance" => %{
         "pixels" => lock.tolerance.pixels,
@@ -395,6 +432,7 @@ defmodule AshJourneys.Lock do
       "hash" => entry.hash,
       "environment" => Atom.to_string(entry.environment),
       "browser" => build_json(entry.browser),
+      "ci" => if(entry.ci, do: AshJourneys.CiJob.to_json(entry.ci)),
       "manifest_sha256" => entry.manifest_sha256,
       "figures" =>
         Map.new(entry.figures, fn {key, figure} ->
@@ -404,12 +442,13 @@ defmodule AshJourneys.Lock do
   end
 
   defp from_json(map, path) do
-    with {@format, []} <-
-           Json.field(map, "format", path, Json.check(&(&1 == @format), "#{@format}")) do
+    with {format, []} when format in @formats <-
+           Json.field(map, "format", path, Json.check(&(&1 in @formats), "1 or 2")) do
       reads = [
+        format: {format, []},
         browser: Json.field(map, "browser", path, Json.nullable(Json.object(&build/2))),
         tolerance: Json.field(map, "tolerance", path, Json.object(&tolerance/2)),
-        journeys: Json.field(map, "journeys", path, Json.object(&journeys/2))
+        journeys: Json.field(map, "journeys", path, Json.object(&journeys(format, &1, &2)))
       ]
 
       problems =
@@ -433,8 +472,8 @@ defmodule AshJourneys.Lock do
     )
   end
 
-  defp journeys(map, path) do
-    entries(map, path, fn locales, path -> entries(locales, path, &entry/2) end)
+  defp journeys(format, map, path) do
+    entries(map, path, fn locales, path -> entries(locales, path, &read_entry(format, &1, &2)) end)
   end
 
   defp entries(map, path, read) do
@@ -450,16 +489,34 @@ defmodule AshJourneys.Lock do
     {Map.new(pairs), Enum.concat(problems)}
   end
 
-  defp entry(map, path) do
-    record(map, path,
-      run: Json.string(),
-      commit: Json.string(),
-      version: Json.integer(1),
-      hash: Json.digest(),
-      environment: Json.enum(AshJourneys.Manifest.environments()),
-      browser: Json.object(&build/2),
-      manifest_sha256: Json.digest(),
-      figures: Json.object(&entries(&1, &2, fn figure, path -> figure(figure, path) end))
+  # Format 1 had no `ci`: each of its entries reads as one whose CI job is
+  # unrecorded (`ci: nil`), never as one that passed CI. Format 2 names it on every
+  # entry, `null` for an entry carried over from format 1.
+  defp read_entry(1, map, path) do
+    {entry, problems} = entry_fields(map, path, [])
+    {entry && Map.put(entry, :ci, nil), problems}
+  end
+
+  defp read_entry(2, map, path),
+    do: entry_fields(map, path, ci: Json.nullable(AshJourneys.CiJob.reader()))
+
+  defp entry_fields(map, path, ci) do
+    record(
+      map,
+      path,
+      [
+        run: Json.string(),
+        commit: Json.string(),
+        version: Json.integer(1),
+        hash: Json.digest(),
+        environment: Json.enum(AshJourneys.Manifest.environments()),
+        browser: Json.object(&build/2)
+      ] ++
+        ci ++
+        [
+          manifest_sha256: Json.digest(),
+          figures: Json.object(&entries(&1, &2, fn figure, path -> figure(figure, path) end))
+        ]
     )
   end
 

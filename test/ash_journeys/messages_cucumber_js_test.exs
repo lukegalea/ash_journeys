@@ -15,15 +15,15 @@ defmodule AshJourneys.MessagesCucumberJsTest do
   setup context, do: %{root: Runs.root(context), declared: Runs.declared()}
 
   defp write_run!(root, declared, edit \\ & &1, locales \\ ["en", "fr"]) do
-    for locale <- locales, do: Runs.write!(root, declared, "r1", @journey, locale, edit: edit)
-    Run.dir(root, "r1")
+    for locale <- locales, do: Runs.write!(root, declared, "ci-1", @journey, locale, edit: edit)
+    Run.dir(root, "ci-1")
   end
 
   # A run filed under `locale`, which the journey does not declare.
   defp write_locale_run!(root, declared, locale) do
-    dir = Runs.write!(root, declared, "r1", @journey, "fr", edit: &%{&1 | locale: locale})
-    File.rename!(dir, Run.candidate_dir(root, "r1", @journey, locale))
-    Run.dir(root, "r1")
+    dir = Runs.write!(root, declared, "ci-1", @journey, "fr", edit: &%{&1 | locale: locale})
+    File.rename!(dir, Run.candidate_dir(root, "ci-1", @journey, locale))
+    Run.dir(root, "ci-1")
   end
 
   defp export(dir, declared) do

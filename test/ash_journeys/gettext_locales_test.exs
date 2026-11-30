@@ -56,8 +56,8 @@ defmodule AshJourneys.GettextLocalesTest do
     root = Runs.root(context)
     declared = declared(RegionalOffboarding)
 
-    for locale <- ["en", "fr"], do: Runs.write!(root, declared, "r1", @journey, locale)
-    assert {:ok, _report} = Approval.approve(root, "r1", declared)
+    for locale <- ["en", "fr"], do: Runs.write!(root, declared, "ci-1", @journey, locale)
+    assert {:ok, _report} = Approval.approve(root, "ci-1", declared, ci: Runs.ci())
 
     assert {:ok, export} = Export.pages(root, declared, [])
     pages = Map.new(export.pages, &{&1.path, &1.markdown})

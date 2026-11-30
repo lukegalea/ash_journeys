@@ -5,12 +5,150 @@ defmodule AshJourneys.Test.Runs do
   break one thing at a time.
   """
 
-  alias AshJourneys.{Json, L10n, Lock, Manifest, Raster, Run}
+  alias AshJourneys.{CiJob, Json, L10n, Lock, Manifest, Raster, Run}
   alias AshJourneys.Manifest.{Figure, Step}
 
   @browser %{name: "chromium", version: "141.0.7390.37", executable: "/opt/chromium/chrome"}
+  @commit "0123456789abcdef0123456789abcdef01234567"
+  @tree "fedcba9876543210fedcba9876543210fedcba98"
 
   def browser, do: @browser
+
+  @doc "The commit every manifest these helpers write records, and its tree."
+  def commit, do: @commit
+  def tree, do: @tree
+
+  @doc """
+  A CI lookup (`t:AshJourneys.CiJob.lookup/0`) that finds, for any CI run, a job
+  named `"Journeys"` that concluded `success` on its first attempt, with `fields`
+  overriding what it finds.
+  """
+  def ci(fields \\ []) do
+    fn run_id, _commit ->
+      {:ok,
+       struct!(
+         CiJob,
+         Keyword.merge(
+           [
+             run_id: run_id,
+             job: "Journeys",
+             job_id: 7,
+             conclusion: "success",
+             attempt: 1,
+             tree: @tree
+           ],
+           fields
+         )
+       )}
+    end
+  end
+
+  @doc """
+  What GitHub answers `gh api` about CI run `run_id`, by path under
+  `repos/{owner}/{repo}/`: the run, whose head is `commit/0` with `tree/0`, and its
+  jobs, a cancelled `"Compile"` job and a `"Journeys"` job with `journeys`'s
+  fields (by default it concluded `success` on attempt 1).
+  """
+  def github(run_id, journeys \\ %{}) do
+    jobs = [
+      %{
+        "id" => 11,
+        "name" => "Compile",
+        "status" => "completed",
+        "conclusion" => "cancelled",
+        "run_attempt" => 1
+      },
+      Map.merge(
+        %{
+          "id" => 12,
+          "name" => "Journeys",
+          "status" => "completed",
+          "conclusion" => "success",
+          "run_attempt" => 1
+        },
+        journeys
+      )
+    ]
+
+    %{
+      "actions/runs/#{run_id}" =>
+        Jason.encode!(%{
+          "id" => run_id,
+          "conclusion" => "cancelled",
+          "head_sha" => @commit,
+          "head_commit" => %{"id" => @commit, "tree_id" => @tree}
+        }),
+      "actions/runs/#{run_id}/jobs?filter=latest&per_page=100&page=1" =>
+        Jason.encode!(%{"total_count" => length(jobs), "jobs" => jobs})
+    }
+  end
+
+  @doc """
+  A `gh` for `AshJourneys.CiJob.fetch/4` answering from `responses` (path =>
+  body). Any other path fails, as `gh api` does for a 404.
+  """
+  def gh(responses) do
+    fn ["repos/{owner}/{repo}/" <> path] ->
+      case Map.fetch(responses, path) do
+        {:ok, body} -> {:ok, body}
+        :error -> {:error, "gh api repos/{owner}/{repo}/#{path} exited 1: HTTP 404: Not Found"}
+      end
+    end
+  end
+
+  @doc """
+  Rewrites the lock under `root` as format 1 wrote it, before the lock recorded
+  each run's CI job: the format a host that approved runs then still has.
+  """
+  def downgrade_lock!(root) do
+    {:ok, map} = root |> Lock.path() |> File.read!() |> Jason.decode()
+
+    old =
+      map
+      |> Map.put("format", 1)
+      |> Map.update!("journeys", fn journeys ->
+        Map.new(journeys, fn {id, locales} ->
+          {id, Map.new(locales, fn {locale, entry} -> {locale, Map.delete(entry, "ci")} end)}
+        end)
+      end)
+
+    File.write!(Lock.path(root), Json.encode!(old))
+  end
+
+  @doc """
+  Writes a `gh` executable under `root` that answers `gh api` from `responses` as
+  `gh/1` does, and puts it first on `PATH` until the test exits. For tests of the
+  mix tasks, which run the real `gh`.
+  """
+  def fake_gh!(root, responses) do
+    bin = Path.join(root, "fake-bin")
+    File.mkdir_p!(bin)
+
+    for {path, body} <- responses do
+      File.write!(Path.join(bin, :erlang.phash2(path) |> Integer.to_string()), body)
+    end
+
+    cases =
+      Enum.map_join(responses, "\n", fn {path, _body} ->
+        "  'repos/{owner}/{repo}/#{path}') cat \"$(dirname \"$0\")/#{:erlang.phash2(path)}\" ;;"
+      end)
+
+    script = Path.join(bin, "gh")
+
+    File.write!(script, """
+    #!/bin/sh
+    case "$2" in
+    #{cases}
+      *) echo "HTTP 404: Not Found ($2)" >&2; exit 1 ;;
+    esac
+    """)
+
+    File.chmod!(script, 0o755)
+    path = System.get_env("PATH")
+    System.put_env("PATH", bin <> ":" <> path)
+    ExUnit.Callbacks.on_exit(fn -> System.put_env("PATH", path) end)
+    bin
+  end
 
   @doc "A fresh project root under the test's tmp dir."
   def root(context) do
@@ -102,7 +240,7 @@ defmodule AshJourneys.Test.Runs do
 
     %Manifest{
       run_id: run_id,
-      commit: "0123456789abcdef0123456789abcdef01234567",
+      commit: @commit,
       journey: journey,
       version: ir["version"],
       declaration_hash: hash,

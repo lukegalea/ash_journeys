@@ -184,12 +184,36 @@ Then:
 | Task | What it does |
 |---|---|
 | `mix ash_journeys.impact <run-id>` | Says whether the run is approvable, with every reason it is not, and how each figure compares with the approved one. Writes each changed figure beside its approved version, with the differing pixels marked, to `tmp/journeys/impact/<run-id>/`. |
-| `mix ash_journeys.approve <run-id>` | Copies the run's manifests and figures, byte for byte, to `priv/journeys/<locale>/<journey>/` and records their hashes in `priv/journeys/journeys.lock.json`. |
-| `mix ash_journeys.lock --check` | Fails when a journey's approved run no longer proves it (`AshJourneys.Lock.verify/6`): the declaration changed, the lock pins another build, an approved file or the lock entry is not what approval wrote, or a text or label resolves differently than the run recorded. An unapproved journey is reported and passes. Without `--check` it only reports. |
+| `mix ash_journeys.approve <run-id>` | Copies the run's manifests and figures, byte for byte, to `priv/journeys/<locale>/<journey>/` and records their hashes, and the CI job the run came from, in `priv/journeys/journeys.lock.json`. |
+| `mix ash_journeys.lock --check` | Fails when a journey's approved run no longer proves it (`AshJourneys.Lock.verify/6`): the declaration changed, the lock pins another build, an approved file or the lock entry is not what approval wrote, or a text or label resolves differently than the run recorded. An unapproved journey, or one whose approved run has no recorded CI job, is reported and passes, and proves nothing. Without `--check` it only reports. |
+
+A run is approved only from CI. The host's workflow sets `JOURNEYS_RUN_ID` to
+`ci-<CI run id>` in the job that walks the journeys and uploads `tmp/journeys/runs/`
+as an artifact; you download it (`gh run download <CI run id>`) and approve
+`ci-<CI run id>`. `approve` looks the job up in GitHub Actions with `gh api`, for
+the repository of the current directory, by the name the host gives it:
+
+```elixir
+config :ash_journeys, ci_job: "Journeys"
+```
+
+The job must have concluded `success` on its first attempt, and the commit the
+run's manifests record must have the tree the CI run tested. The run's other jobs,
+and its overall conclusion, do not count: a cancelled sibling job or a cancelled run
+is fine, and a job that was run again is not. The lock records, for each approved
+run, the CI run id, the job's name and id, its conclusion and attempt, and that
+tree (`AshJourneys.CiJob`). It records the tree because a squash merge rewrites
+commits and keeps trees: compare an approved run with a branch by tree, never by
+whether its commit is reachable. A lock written before it recorded the CI job
+(format 1) still reads, with each of its runs "CI provenance unrecorded": reported
+by `lock`, and proven nowhere, until a run from CI is approved again.
 
 `approve` refuses the whole run, and writes nothing, when any part of it is not
 approvable:
 
+- its id is not `ci-<CI run id>`, its CI job could not be read, did not conclude
+  `success`, or concluded on a later attempt than the first, or its manifests
+  record a commit whose tree is not the one the CI run tested;
 - a manifest is missing or does not read;
 - the run failed or errored, or any step needed a retry: only a pass on the first
   attempt counts;

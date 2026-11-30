@@ -11,8 +11,8 @@ defmodule AshJourneys.LockTest do
   end
 
   defp approved(root, declared) do
-    Runs.write!(root, declared, "r1", @journey, "en")
-    {:ok, _} = Approval.approve(root, "r1", declared)
+    Runs.write!(root, declared, "ci-1", @journey, "en")
+    {:ok, _} = Approval.approve(root, "ci-1", declared, ci: Runs.ci())
     {:ok, lock} = Lock.read(root)
     lock
   end
@@ -137,6 +137,106 @@ defmodule AshJourneys.LockTest do
 
   defp sha256(path), do: AshJourneys.Json.sha256(File.read!(path))
 
+  describe "the CI job of an approved run" do
+    test "a format 1 lock reads with every run unrecorded, never current", %{
+      root: root,
+      declared: declared
+    } do
+      approved(root, declared)
+      Runs.downgrade_lock!(root)
+
+      assert {:ok, %Lock{format: 1} = lock} = Lock.read(root)
+      assert lock.journeys[@journey]["en"].ci == nil
+
+      assert %{current: [], unrecorded: [{@journey, "en", [reason]}]} =
+               Lock.check(root, lock, declared)
+
+      assert reason =~ "CI provenance unrecorded: nothing records that run ci-1 passed CI"
+
+      assert {:error, :unrecorded, [^reason]} =
+               Lock.verify(root, lock, @journey, declared[@journey], "en")
+    end
+
+    test "a format 1 lock is written back as format 2, its runs still unrecorded", %{
+      root: root,
+      declared: declared
+    } do
+      approved(root, declared)
+      Runs.downgrade_lock!(root)
+      {:ok, lock} = Lock.read(root)
+      Lock.write!(lock, root)
+
+      {:ok, json} = root |> Lock.path() |> File.read!() |> Jason.decode()
+      assert json["format"] == 2
+      assert Map.fetch!(json["journeys"][@journey]["en"], "ci") == nil
+
+      assert {:ok, %Lock{format: 2} = reread} = Lock.read(root)
+      assert reread.journeys[@journey]["en"].ci == nil
+      assert %{unrecorded: [{@journey, "en", _reasons}]} = Lock.check(root, reread, declared)
+    end
+
+    test "a CI record edited to one approval refuses is altered", %{
+      root: root,
+      declared: declared
+    } do
+      lock = approved(root, declared)
+
+      for {edit, expected} <- [
+            {&%{&1 | attempt: 2}, "concluded on attempt 2"},
+            {&%{&1 | conclusion: "failure"}, "concluded failure"},
+            {&%{&1 | run_id: 2}, "is of CI run 2, not of run ci-1"}
+          ] do
+        edited = update_in(lock.journeys[@journey]["en"].ci, edit)
+
+        assert %{altered: [{@journey, "en", [reason]}], current: []} =
+                 Lock.check(root, edited, declared)
+
+        assert reason =~ "the lock's CI record: "
+        assert reason =~ expected
+      end
+    end
+
+    test "a format 2 entry names its CI job, and a format 1 entry has none to name", %{
+      root: root
+    } do
+      File.mkdir_p!(Path.dirname(Lock.path(root)))
+
+      entry = %{
+        "run" => "ci-1",
+        "commit" => Runs.commit(),
+        "version" => 1,
+        "hash" => String.duplicate("a", 64),
+        "environment" => "test",
+        "browser" => %{"name" => "chromium", "version" => "1"},
+        "manifest_sha256" => String.duplicate("b", 64),
+        "figures" => %{}
+      }
+
+      lock = fn format, entry ->
+        Jason.encode!(%{
+          "format" => format,
+          "browser" => nil,
+          "tolerance" => %{"pixels" => 1, "channel_delta" => 1},
+          "journeys" => %{"j" => %{"en" => entry}}
+        })
+      end
+
+      for {json, expected} <- [
+            {lock.(2, entry), "journeys.j.en.ci: missing"},
+            {lock.(2, Map.put(entry, "ci", %{"run_id" => 1})),
+             "journeys.j.en.ci.attempt: missing"},
+            {lock.(1, Map.put(entry, "ci", nil)), "journeys.j.en.ci: unknown key"}
+          ] do
+        File.write!(Lock.path(root), json)
+        assert {:error, problems} = Lock.read(root)
+        assert Enum.any?(problems, &(&1 =~ expected)), "#{json}: #{inspect(problems)}"
+      end
+
+      File.write!(Lock.path(root), lock.(2, Map.put(entry, "ci", nil)))
+      assert {:ok, %Lock{journeys: %{"j" => %{"en" => %{ci: nil}}}}} = Lock.read(root)
+    end
+  end
+
   describe "read/1" do
     test "a missing lock is empty, with the default tolerance", %{root: root} do
       assert {:ok,
@@ -156,12 +256,13 @@ defmodule AshJourneys.LockTest do
       for {json, expected} <- [
             {"{", "not JSON"},
             {"[]", "expected a JSON object"},
-            {~s({"format": 2}), "format: expected 1"},
+            {~s({"format": 3}), "format: expected 1 or 2"},
+            {~s({"browser": null}), "format: missing"},
             {~s({"format": 1, "browser": null, "tolerance": {"pixels": 32, "channel_delta": 300}, "journeys": {}}),
              "tolerance.channel_delta: expected an integer from 0 to 255"},
             {~s({"format": 1, "browser": null, "tolerance": {"pixels": -1, "channel_delta": 64}, "journeys": {}}),
              "tolerance.pixels: expected an integer >= 0"},
-            {~s({"format": 1, "browser": null, "tolerance": {"pixels": 1, "channel_delta": 1}, "journeys": {"j": {"en": {"run": "r1"}}}}),
+            {~s({"format": 1, "browser": null, "tolerance": {"pixels": 1, "channel_delta": 1}, "journeys": {"j": {"en": {"run": "ci-1"}}}}),
              "journeys.j.en.commit: missing"},
             {~s({"format": 1, "browser": null, "tolerance": {"pixels": 1, "channel_delta": 1}, "journeys": {}, "extra": 1}),
              "extra: unknown key"}

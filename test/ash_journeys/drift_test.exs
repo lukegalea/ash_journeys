@@ -13,9 +13,9 @@ defmodule AshJourneys.DriftTest do
     declared = Runs.declared()
 
     for {id, locale} <- [{@journey, "en"}, {@journey, "fr"}, {"remove_a_person", "en"}],
-        do: Runs.write!(root, declared, "r1", id, locale)
+        do: Runs.write!(root, declared, "ci-1", id, locale)
 
-    assert {:ok, _} = Approval.approve(root, "r1", declared)
+    assert {:ok, _} = Approval.approve(root, "ci-1", declared, ci: Runs.ci())
     on_exit(fn -> Application.delete_env(:ash_journeys, :people_ui) end)
     %{root: root, declared: declared}
   end
@@ -55,11 +55,11 @@ defmodule AshJourneys.DriftTest do
     root: root,
     declared: declared
   } do
-    Runs.write!(root, declared, "r2", @journey, "en",
+    Runs.write!(root, declared, "ci-2", @journey, "en",
       edit: &%{&1 | texts: Map.put(&1.texts, "title", "Another title")}
     )
 
-    assert {:error, [problem]} = Approval.approve(root, "r2", declared)
+    assert {:error, [problem]} = Approval.approve(root, "ci-2", declared, ci: Runs.ci())
 
     assert problem ==
              ~s(#{@journey}/en: text title was "Another title" in the run, and is now "Revoke a leaver's access"; run it again)
@@ -72,9 +72,9 @@ defmodule AshJourneys.DriftTest do
     rename!()
 
     for {id, locale} <- [{@journey, "en"}, {@journey, "fr"}, {"remove_a_person", "en"}],
-        do: Runs.write!(root, declared, "r2", id, locale)
+        do: Runs.write!(root, declared, "ci-2", id, locale)
 
-    assert {:ok, report} = Approval.approve(root, "r2", declared)
+    assert {:ok, report} = Approval.approve(root, "ci-2", declared, ci: Runs.ci())
 
     assert %{outcome: :approved} =
              Enum.find(report.results, &(&1.journey == @journey and &1.locale == "en"))

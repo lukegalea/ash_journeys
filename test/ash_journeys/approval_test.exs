@@ -13,15 +13,15 @@ defmodule AshJourneys.ApprovalTest do
   end
 
   defp refused(root, declared, run_id) do
-    assert {:error, problems} = Approval.approve(root, run_id, declared)
+    assert {:error, problems} = Approval.approve(root, run_id, declared, ci: Runs.ci())
     refute File.exists?(Lock.path(root)), "a refused run wrote the lock"
     refute File.exists?(Path.join(root, "priv/journeys/en")), "a refused run published figures"
     problems
   end
 
   defp refuses(%{root: root, declared: declared}, edit, expected) do
-    Runs.write!(root, declared, "r1", @journey, "en", edit: edit)
-    problems = refused(root, declared, "r1")
+    Runs.write!(root, declared, "ci-1", @journey, "en", edit: edit)
+    problems = refused(root, declared, "ci-1")
 
     assert Enum.any?(problems, &(&1 =~ expected)),
            "expected #{inspect(expected)} in #{inspect(problems)}"
@@ -34,10 +34,10 @@ defmodule AshJourneys.ApprovalTest do
       root: root,
       declared: declared
     } do
-      dir = Runs.write!(root, declared, "r1", @journey, "en")
-      Runs.write!(root, declared, "r1", @journey, "fr")
+      dir = Runs.write!(root, declared, "ci-1", @journey, "en")
+      Runs.write!(root, declared, "ci-1", @journey, "fr")
 
-      assert {:ok, report} = Approval.approve(root, "r1", declared)
+      assert {:ok, report} = Approval.approve(root, "ci-1", declared, ci: Runs.ci())
       assert report.pinned == %{name: "chromium", version: "141.0.7390.37"}
 
       assert [%{locale: "en", outcome: :approved}, %{locale: "fr", outcome: :approved}] =
@@ -58,7 +58,7 @@ defmodule AshJourneys.ApprovalTest do
       assert lock.tolerance == %{pixels: 32, channel_delta: 64}
 
       entry = lock.journeys[@journey]["en"]
-      assert entry.run == "r1"
+      assert entry.run == "ci-1"
       assert entry.hash == declared[@journey].hash
       assert entry.environment == :test
       assert Map.keys(entry.figures) |> Enum.sort() == [@row, @people]
@@ -68,16 +68,16 @@ defmodule AshJourneys.ApprovalTest do
       root: root,
       declared: declared
     } do
-      Runs.write!(root, declared, "r1", @journey, "en")
-      {:ok, _} = Approval.approve(root, "r1", declared)
+      Runs.write!(root, declared, "ci-1", @journey, "en")
+      {:ok, _} = Approval.approve(root, "ci-1", declared, ci: Runs.ci())
       lock_bytes = File.read!(Lock.path(root))
 
-      Runs.write!(root, declared, "r2", @journey, "en",
+      Runs.write!(root, declared, "ci-2", @journey, "en",
         edit: &%{&1 | commit: "fedcba9876543210fedcba9876543210fedcba98"}
       )
 
       assert {:ok, %{results: [%{outcome: :kept, figures: figures}]}} =
-               Approval.approve(root, "r2", declared)
+               Approval.approve(root, "ci-2", declared, ci: Runs.ci())
 
       assert Enum.all?(figures, &match?({_, :unchanged}, &1))
       assert File.read!(Lock.path(root)) == lock_bytes
@@ -85,16 +85,16 @@ defmodule AshJourneys.ApprovalTest do
 
     test "re-shot with a corner wobble inside the tolerance is kept, with the approved run's exact hashes",
          %{root: root, declared: declared} do
-      Runs.write!(root, declared, "r1", @journey, "en")
-      {:ok, _} = Approval.approve(root, "r1", declared)
+      Runs.write!(root, declared, "ci-1", @journey, "en")
+      {:ok, _} = Approval.approve(root, "ci-1", declared, ci: Runs.ci())
       before = File.read!(Path.join(Lock.approved_dir(root, "en", @journey), @people <> ".png"))
 
       wobble = Runs.raster(40, 30, for(x <- 0..10, do: {x, 29, <<55, 40, 60, 255>>}))
       rasters = %{Runs.rasters(declared, @journey) | @people => wobble}
-      Runs.write!(root, declared, "r2", @journey, "en", rasters: rasters)
+      Runs.write!(root, declared, "ci-2", @journey, "en", rasters: rasters)
 
       assert {:ok, %{results: [%{outcome: :kept, figures: figures}]}} =
-               Approval.approve(root, "r2", declared)
+               Approval.approve(root, "ci-2", declared, ci: Runs.ci())
 
       assert Enum.any?(
                figures,
@@ -103,7 +103,7 @@ defmodule AshJourneys.ApprovalTest do
 
       # The approved run stays whole: its file and its exact hash, never the wobbled one's.
       lock = Runs.assert_lock_is_exact!(root)
-      assert lock.journeys[@journey]["en"].run == "r1"
+      assert lock.journeys[@journey]["en"].run == "ci-1"
 
       assert File.read!(Path.join(Lock.approved_dir(root, "en", @journey), @people <> ".png")) ==
                before
@@ -115,21 +115,21 @@ defmodule AshJourneys.ApprovalTest do
       root: root,
       declared: declared
     } do
-      Runs.write!(root, declared, "r1", @journey, "en")
-      {:ok, _} = Approval.approve(root, "r1", declared)
+      Runs.write!(root, declared, "ci-1", @journey, "en")
+      {:ok, _} = Approval.approve(root, "ci-1", declared, ci: Runs.ci())
 
       changed = Runs.raster(40, 30, for(x <- 0..32, do: {x, 0, <<21, 40, 60, 255>>}))
       rasters = %{Runs.rasters(declared, @journey) | @people => changed}
-      Runs.write!(root, declared, "r2", @journey, "en", rasters: rasters)
+      Runs.write!(root, declared, "ci-2", @journey, "en", rasters: rasters)
 
       assert {:ok, %{results: [%{outcome: :approved, figures: figures}]}} =
-               Approval.approve(root, "r2", declared)
+               Approval.approve(root, "ci-2", declared, ci: Runs.ci())
 
       assert Enum.any?(figures, &match?({@people, {:changed, %{pixels: 33, max_delta: 1}}}, &1))
       assert {@row, :unchanged} in figures
 
       lock = Runs.assert_lock_is_exact!(root)
-      assert lock.journeys[@journey]["en"].run == "r2"
+      assert lock.journeys[@journey]["en"].run == "ci-2"
       assert lock.journeys[@journey]["en"].figures[@people].raster_sha256 == Raster.hash(changed)
     end
 
@@ -137,14 +137,14 @@ defmodule AshJourneys.ApprovalTest do
       root: root,
       declared: declared
     } do
-      Runs.write!(root, declared, "r1", @journey, "en")
-      {:ok, _} = Approval.approve(root, "r1", declared)
+      Runs.write!(root, declared, "ci-1", @journey, "en")
+      {:ok, _} = Approval.approve(root, "ci-1", declared, ci: Runs.ci())
 
       changed = changed_declaration(declared)
-      Runs.write!(root, changed, "r2", @journey, "en")
+      Runs.write!(root, changed, "ci-2", @journey, "en")
 
       assert {:ok, %{results: [%{outcome: :approved, figures: figures}]}} =
-               Approval.approve(root, "r2", changed)
+               Approval.approve(root, "ci-2", changed, ci: Runs.ci())
 
       assert Enum.all?(figures, &match?({_, :unchanged}, &1))
 
@@ -180,8 +180,8 @@ defmodule AshJourneys.ApprovalTest do
 
     test "a run from a browser build other than the pinned one", %{root: root, declared: declared} do
       Lock.write!(%Lock{browser: %{name: "chromium", version: "140.0.7339.207"}}, root)
-      Runs.write!(root, declared, "r1", @journey, "en")
-      assert {:error, problems} = Approval.approve(root, "r1", declared)
+      Runs.write!(root, declared, "ci-1", @journey, "en")
+      assert {:error, problems} = Approval.approve(root, "ci-1", declared, ci: Runs.ci())
 
       assert Enum.any?(
                problems,
@@ -194,8 +194,8 @@ defmodule AshJourneys.ApprovalTest do
     end
 
     test "a run of a declaration other than the current one", %{root: root, declared: declared} do
-      Runs.write!(root, changed_declaration(declared), "r1", @journey, "en")
-      problems = refused(root, declared, "r1")
+      Runs.write!(root, changed_declaration(declared), "ci-1", @journey, "en")
+      problems = refused(root, declared, "ci-1")
       assert Enum.any?(problems, &(&1 =~ "the run proves declaration")), inspect(problems)
     end
 
@@ -208,15 +208,15 @@ defmodule AshJourneys.ApprovalTest do
     end
 
     test "a locale the journey does not declare", %{root: root, declared: declared} do
-      Runs.write!(root, declared, "r1", @journey, "de")
-      problems = refused(root, declared, "r1")
+      Runs.write!(root, declared, "ci-1", @journey, "de")
+      problems = refused(root, declared, "ci-1")
 
       assert "#{@journey}/de: the journey is not declared in locale de (it declares en, fr)" in problems
     end
 
     test "a journey no configured module declares", %{root: root, declared: declared} do
-      Runs.write!(root, declared, "r1", @journey, "en")
-      problems = refused(root, Map.delete(declared, @journey), "r1")
+      Runs.write!(root, declared, "ci-1", @journey, "en")
+      problems = refused(root, Map.delete(declared, @journey), "ci-1")
       assert "#{@journey}/en: no configured module declares journey #{@journey}" in problems
     end
 
@@ -334,9 +334,9 @@ defmodule AshJourneys.ApprovalTest do
     end
 
     test "a figure whose file is missing", %{root: root, declared: declared} do
-      dir = Runs.write!(root, declared, "r1", @journey, "en")
+      dir = Runs.write!(root, declared, "ci-1", @journey, "en")
       File.rm!(Path.join(dir, @people <> ".png"))
-      problems = refused(root, declared, "r1")
+      problems = refused(root, declared, "ci-1")
 
       assert Enum.any?(problems, &(&1 =~ "figure people file #{@people}.png cannot be read")),
              inspect(problems)
@@ -369,7 +369,7 @@ defmodule AshJourneys.ApprovalTest do
     end
 
     test "a figure file that is not a PNG", %{root: root, declared: declared} do
-      dir = Runs.write!(root, declared, "r1", @journey, "en")
+      dir = Runs.write!(root, declared, "ci-1", @journey, "en")
       path = Path.join(dir, "manifest.json")
       {:ok, manifest} = Manifest.read(path)
       File.write!(Path.join(dir, @people <> ".png"), "not a png")
@@ -378,48 +378,48 @@ defmodule AshJourneys.ApprovalTest do
       |> Runs.figure("find_the_person", "people", &%{&1 | file_sha256: Json.sha256("not a png")})
       |> Manifest.write!(dir)
 
-      problems = refused(root, declared, "r1")
+      problems = refused(root, declared, "ci-1")
 
       assert Enum.any?(problems, &(&1 =~ "figure people file does not decode: not a PNG")),
              inspect(problems)
     end
 
     test "a missing manifest", %{root: root, declared: declared} do
-      Runs.write!(root, declared, "r1", @journey, "en")
-      dir = Runs.write!(root, declared, "r1", @journey, "fr")
+      Runs.write!(root, declared, "ci-1", @journey, "en")
+      dir = Runs.write!(root, declared, "ci-1", @journey, "fr")
       File.rm!(Path.join(dir, "manifest.json"))
 
-      problems = refused(root, declared, "r1")
+      problems = refused(root, declared, "ci-1")
 
       assert Enum.any?(problems, &(&1 =~ "#{@journey}/fr:" and &1 =~ "no manifest")),
              inspect(problems)
     end
 
     test "a journey directory with no locale under it", %{root: root, declared: declared} do
-      Runs.write!(root, declared, "r1", @journey, "en")
-      File.mkdir_p!(Path.join(Run.dir(root, "r1"), "remove_a_person"))
-      problems = refused(root, declared, "r1")
+      Runs.write!(root, declared, "ci-1", @journey, "en")
+      File.mkdir_p!(Path.join(Run.dir(root, "ci-1"), "remove_a_person"))
+      problems = refused(root, declared, "ci-1")
 
       assert Enum.any?(problems, &(&1 =~ "remove_a_person/(none):" and &1 =~ "no manifest")),
              inspect(problems)
     end
 
     test "a malformed manifest", %{root: root, declared: declared} do
-      dir = Runs.write!(root, declared, "r1", @journey, "en")
+      dir = Runs.write!(root, declared, "ci-1", @journey, "en")
       File.write!(Path.join(dir, "manifest.json"), ~s({"format": 2, "status": "passed"}))
-      problems = refused(root, declared, "r1")
+      problems = refused(root, declared, "ci-1")
       assert "#{@journey}/en: manifest.steps: missing" in problems
 
       File.write!(Path.join(dir, "manifest.json"), "{")
-      assert [problem] = refused(root, declared, "r1")
+      assert [problem] = refused(root, declared, "ci-1")
       assert problem =~ "#{@journey}/en: manifest: not JSON"
     end
 
     test "a manifest filed under another run, journey or locale", context do
       refuses(
         context,
-        &%{&1 | run_id: "r0"},
-        ~s(manifest.run_id is "r0", but it was found under "r1")
+        &%{&1 | run_id: "ci-100"},
+        ~s(manifest.run_id is "ci-100", but it was found under "ci-1")
       )
 
       refuses(
@@ -430,20 +430,20 @@ defmodule AshJourneys.ApprovalTest do
     end
 
     test "a run that mixes browser builds", %{root: root, declared: declared} do
-      Runs.write!(root, declared, "r1", @journey, "en")
+      Runs.write!(root, declared, "ci-1", @journey, "en")
 
-      Runs.write!(root, declared, "r1", @journey, "fr",
+      Runs.write!(root, declared, "ci-1", @journey, "fr",
         edit: &%{&1 | browser: %{&1.browser | version: "151.0.7922.108"}}
       )
 
-      problems = refused(root, declared, "r1")
+      problems = refused(root, declared, "ci-1")
       assert Enum.any?(problems, &(&1 =~ "the run mixes browser builds")), inspect(problems)
     end
 
     test "a whole run when only one of its candidates is bad", %{root: root, declared: declared} do
-      Runs.write!(root, declared, "r1", @journey, "en")
-      Runs.write!(root, declared, "r1", @journey, "fr", edit: &%{&1 | status: :failed})
-      assert [problem] = refused(root, declared, "r1")
+      Runs.write!(root, declared, "ci-1", @journey, "en")
+      Runs.write!(root, declared, "ci-1", @journey, "fr", edit: &%{&1 | status: :failed})
+      assert [problem] = refused(root, declared, "ci-1")
       assert problem == "#{@journey}/fr: the run failed"
     end
 
@@ -458,7 +458,7 @@ defmodule AshJourneys.ApprovalTest do
     end
 
     test "any run while the lock does not read", %{root: root, declared: declared} do
-      Runs.write!(root, declared, "r1", @journey, "en")
+      Runs.write!(root, declared, "ci-1", @journey, "en")
       File.mkdir_p!(Path.dirname(Lock.path(root)))
 
       File.write!(
@@ -466,7 +466,7 @@ defmodule AshJourneys.ApprovalTest do
         ~s({"format": 1, "browser": null, "tolerance": {"pixels": 32}, "journeys": {}})
       )
 
-      assert {:error, problems} = Approval.approve(root, "r1", declared)
+      assert {:error, problems} = Approval.approve(root, "ci-1", declared, ci: Runs.ci())
       assert Enum.any?(problems, &(&1 =~ "tolerance.channel_delta: missing"))
     end
 
@@ -487,11 +487,176 @@ defmodule AshJourneys.ApprovalTest do
     end
   end
 
+  describe "the run's CI job" do
+    test "is looked up once, by CI run id and the run's commit, and recorded in the lock", %{
+      root: root,
+      declared: declared
+    } do
+      Runs.write!(root, declared, "ci-41", @journey, "en")
+      Runs.write!(root, declared, "ci-41", @journey, "fr")
+      test = self()
+
+      lookup = fn run_id, commit ->
+        send(test, {:looked_up, run_id, commit})
+        Runs.ci(job: "Journeys (advisory)", job_id: 99).(run_id, commit)
+      end
+
+      assert {:ok, report} = Approval.approve(root, "ci-41", declared, ci: lookup)
+      assert_received {:looked_up, 41, commit}
+      refute_received {:looked_up, _, _}
+      assert commit == Runs.commit()
+
+      job = %AshJourneys.CiJob{
+        run_id: 41,
+        job: "Journeys (advisory)",
+        job_id: 99,
+        conclusion: "success",
+        attempt: 1,
+        tree: Runs.tree()
+      }
+
+      assert report.ci == job
+      {:ok, lock} = Lock.read(root)
+      assert lock.journeys[@journey]["en"].ci == job
+      assert lock.journeys[@journey]["fr"].ci == job
+    end
+
+    test "that concluded anything but success refuses the run", context do
+      for conclusion <- ["failure", "cancelled", "timed_out", "skipped", "neutral", "unknown"] do
+        root = Runs.root(%{test: "#{context.test} #{conclusion}"})
+        Runs.write!(root, context.declared, "ci-1", @journey, "en")
+
+        assert {:error, [problem]} =
+                 Approval.approve(root, "ci-1", context.declared,
+                   ci: Runs.ci(conclusion: conclusion)
+                 )
+
+        assert problem ==
+                 ~s(the CI job "Journeys" \(job 7 of CI run 1\) concluded #{conclusion}; ) <>
+                   "only a job that concluded success is approvable"
+
+        refute File.exists?(Lock.path(root))
+      end
+    end
+
+    test "that was run again refuses the run, even when it passed", %{
+      root: root,
+      declared: declared
+    } do
+      Runs.write!(root, declared, "ci-1", @journey, "en")
+
+      assert {:error, [problem]} =
+               Approval.approve(root, "ci-1", declared, ci: Runs.ci(attempt: 2))
+
+      assert problem =~ "concluded on attempt 2; only a job that passed on its first attempt"
+      refute File.exists?(Lock.path(root))
+    end
+
+    test "that could not be looked up refuses the run with the lookup's reasons", %{
+      root: root,
+      declared: declared
+    } do
+      Runs.write!(root, declared, "ci-1", @journey, "en")
+      errored = fn _run_id, _commit -> {:error, ["gh api … exited 1: HTTP 404"]} end
+
+      assert {:error, ["gh api … exited 1: HTTP 404"]} =
+               Approval.approve(root, "ci-1", declared, ci: errored)
+
+      refute File.exists?(Lock.path(root))
+    end
+
+    test "that the lookup answers with something other than a job refuses the run", %{
+      root: root,
+      declared: declared
+    } do
+      Runs.write!(root, declared, "ci-1", @journey, "en")
+
+      for answer <- [{:ok, %{conclusion: "success"}}, {:error, []}, :ok, nil] do
+        assert {:error, [problem]} =
+                 Approval.approve(root, "ci-1", declared, ci: fn _, _ -> answer end)
+
+        assert problem =~ "the CI lookup answered"
+      end
+
+      refute File.exists?(Lock.path(root))
+    end
+
+    test "of another CI run refuses the run", %{root: root, declared: declared} do
+      Runs.write!(root, declared, "ci-1", @journey, "en")
+      other = fn _run_id, commit -> Runs.ci(run_id: 2).(2, commit) end
+
+      assert {:error, [problem]} = Approval.approve(root, "ci-1", declared, ci: other)
+      assert problem =~ "is of CI run 2, not of run ci-1"
+    end
+
+    test "is required: a run with no lookup, or not from CI, is refused", %{
+      root: root,
+      declared: declared
+    } do
+      Runs.write!(root, declared, "ci-1", @journey, "en")
+      Runs.write!(root, declared, "local-0123456789ab", @journey, "en")
+
+      assert {:error, [problem]} = Approval.approve(root, "ci-1", declared)
+      assert problem =~ "no CI lookup was given"
+
+      assert {:error, [problem]} =
+               Approval.approve(root, "local-0123456789ab", declared, ci: Runs.ci())
+
+      assert problem =~ "run local-0123456789ab is not a CI run"
+      refute File.exists?(Lock.path(root))
+    end
+
+    test "tests one commit: a run whose manifests record two is refused", %{
+      root: root,
+      declared: declared
+    } do
+      Runs.write!(root, declared, "ci-1", @journey, "en")
+
+      Runs.write!(root, declared, "ci-1", @journey, "fr",
+        edit: &%{&1 | commit: String.duplicate("e", 40)}
+      )
+
+      assert {:error, [problem]} = Approval.approve(root, "ci-1", declared, ci: Runs.ci())
+      assert problem =~ "the run's manifests record 2 commits"
+    end
+
+    test "joins the run's other problems, so every reason is given at once", %{
+      root: root,
+      declared: declared
+    } do
+      Runs.write!(root, declared, "ci-1", @journey, "en", edit: &%{&1 | status: :failed})
+
+      assert {:error, problems} =
+               Approval.approve(root, "ci-1", declared, ci: Runs.ci(attempt: 3))
+
+      assert Enum.any?(problems, &(&1 =~ "concluded on attempt 3"))
+      assert Enum.any?(problems, &(&1 == "#{@journey}/en: the run failed"))
+    end
+
+    test "of an approved run the lock does not record means a re-shot run is approved, not kept",
+         %{root: root, declared: declared} do
+      Runs.write!(root, declared, "ci-1", @journey, "en")
+      {:ok, _} = Approval.approve(root, "ci-1", declared, ci: Runs.ci())
+      approved = Lock.approved_dir(root, "en", @journey)
+      manifest = File.read!(Path.join(approved, "manifest.json"))
+      Runs.downgrade_lock!(root)
+      assert {:ok, %{journeys: %{@journey => %{"en" => %{ci: nil}}}}} = Lock.read(root)
+
+      assert {:ok, %{results: [%{outcome: :approved}]}} =
+               Approval.approve(root, "ci-1", declared, ci: Runs.ci())
+
+      assert File.read!(Path.join(approved, "manifest.json")) == manifest
+      {:ok, lock} = Lock.read(root)
+      assert %AshJourneys.CiJob{run_id: 1, attempt: 1} = lock.journeys[@journey]["en"].ci
+      assert lock.journeys[@journey]["en"].hash == declared[@journey].hash
+    end
+  end
+
   describe "steps_problems/3, for a caller with a manifest and no directory" do
     setup %{declared: declared} do
       ir = declared[@journey].ir
       rasters = Runs.rasters(declared, @journey)
-      %{ir: ir, manifest: Runs.manifest(declared, "r1", @journey, "en", rasters)}
+      %{ir: ir, manifest: Runs.manifest(declared, "ci-1", @journey, "en", rasters)}
     end
 
     test "a measured run has none, without reading a file", %{ir: ir, manifest: manifest} do
