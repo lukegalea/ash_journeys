@@ -26,6 +26,10 @@ jobs:
             _build
           key: ${{ runner.os }}-27.3.4-1.20.4-mix-${{ hashFiles('mix.lock') }}
           restore-keys: ${{ runner.os }}-27.3.4-1.20.4-mix-
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: npm ci --prefix test/cucumber_js
       - run: mix deps.get
       - run: mix format --check-formatted
       - run: mix spark.formatter --extensions AshJourneys.Dsl --check

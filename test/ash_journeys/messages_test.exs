@@ -27,10 +27,61 @@ defmodule AshJourneys.MessagesTest do
   end
 
   # Checked against the fixtures' declared journeys, unless `declared:` says otherwise.
+  # Every stream any test builds is also checked to read, to report tooling, exactly as
+  # its own verdicts say.
   defp messages!(dir, opts \\ []) do
     {declared, opts} = Keyword.pop_lazy(opts, :declared, &Runs.declared/0)
     assert {:ok, candidates} = Messages.candidates(dir)
-    Messages.build(candidates, declared, opts)
+    messages = Messages.build(candidates, declared, opts)
+    assert_reads_as_its_verdicts!(messages)
+    messages
+  end
+
+  # Cucumber's severity order: a reader takes a test case's most severe step result.
+  @severity ~w(UNKNOWN PASSED SKIPPED PENDING UNDEFINED AMBIGUOUS FAILED)
+
+  # What report tooling concludes of each case, by case id.
+  defp read_as(messages) do
+    for(
+      %{"testStepFinished" => f} <- messages,
+      do: {String.replace_prefix(f["testCaseStartedId"], "started:", ""), f["testStepResult"]}
+    )
+    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1)["status"])
+    |> Map.new(fn {id, statuses} ->
+      {id, Enum.max_by(statuses, fn status -> Enum.find_index(@severity, &(&1 == status)) end)}
+    end)
+  end
+
+  # Each case's evidence check result, by case id.
+  defp checks(messages) do
+    for %{"testStepFinished" => %{"testStepId" => "check:" <> id} = f} <- messages,
+        into: %{},
+        do: {id, f["testStepResult"]}
+  end
+
+  defp both(status), do: %{"#{@journey}/en" => status, "#{@journey}/fr" => status}
+
+  # A case reads as passed exactly when its evidence check passed, which is exactly
+  # when every step of it passed; a case that is not a pass reads as a failure, never
+  # as passed or skipped; and the run is a success only when every case passed.
+  defp assert_reads_as_its_verdicts!(messages) do
+    read = read_as(messages)
+    checks = checks(messages)
+    assert Map.keys(read) == Map.keys(checks)
+
+    for {id, check} <- checks do
+      steps = for {step_id, r} <- finished(messages), String.contains?(step_id, ":#{id}/"), do: r
+
+      if Enum.all?(steps, &(&1["status"] == "PASSED")) and check["status"] == "PASSED" do
+        assert read[id] == "PASSED"
+      else
+        assert check["status"] == "FAILED"
+        assert read[id] == "FAILED"
+        assert check["message"] != ""
+      end
+    end
+
+    assert success?(messages) == Enum.all?(Map.values(read), &(&1 == "PASSED"))
   end
 
   defp assert_valid!(%{validator: validator}, messages) do
@@ -45,8 +96,9 @@ defmodule AshJourneys.MessagesTest do
     end
   end
 
+  # The journey's steps' results, without the evidence check.
   defp finished(messages) do
-    for %{"testStepFinished" => f} <- messages,
+    for %{"testStepFinished" => %{"testStepId" => "step:" <> _} = f} <- messages,
         do: {f["testStepId"], f["testStepResult"]}
   end
 
@@ -58,7 +110,7 @@ defmodule AshJourneys.MessagesTest do
   defp summary(messages), do: messages |> Messages.encode() |> Messages.summary()
 
   defp success?(messages),
-    do: Enum.find_value(messages, &get_in(&1, ["testRunFinished", "success"]))
+    do: Enum.find_value(messages, false, &get_in(&1, ["testRunFinished", "success"]))
 
   defp status(messages, step_name) do
     {_id, result} =
@@ -115,7 +167,15 @@ defmodule AshJourneys.MessagesTest do
       messages = messages!(write_run!(root, declared))
 
       assert success?(messages)
-      assert [%{"meta" => _}, %{"testRunStarted" => _} | _] = messages
+      assert read_as(messages) == both("PASSED")
+      assert checks(messages) |> Map.values() |> Enum.map(& &1["status"]) == ["PASSED", "PASSED"]
+
+      assert [
+               %{"meta" => _},
+               %{"hook" => %{"type" => "AFTER_TEST_CASE"}},
+               %{"testRunStarted" => _} | _
+             ] = messages
+
       assert %{"testRunFinished" => finished} = List.last(messages)
       refute Map.has_key?(finished, "message")
       assert finished(messages) |> Enum.all?(fn {_, result} -> result["status"] == "PASSED" end)
@@ -151,8 +211,12 @@ defmodule AshJourneys.MessagesTest do
       dir = write_run!(root, declared)
       assert Messages.encode(messages!(dir)) == Messages.encode(messages!(dir))
 
-      fr = for %{"pickle" => %{"language" => "fr"} = pickle} <- messages!(dir), do: pickle
-      assert [%{"name" => "Révoquer l'accès d'une personne qui part"}] = fr
+      messages = messages!(dir)
+      fr = for %{"pickle" => %{"language" => "fr"} = pickle} <- messages, do: pickle
+      assert [%{"name" => "Sa connexion cesse de fonctionner.", "uri" => uri}] = fr
+
+      assert [%{"feature" => %{"name" => "Révoquer l'accès d'une personne qui part"}}] =
+               for(%{"gherkinDocument" => %{"uri" => ^uri} = doc} <- messages, do: doc)
     end
   end
 
@@ -510,6 +574,170 @@ defmodule AshJourneys.MessagesTest do
       refute success?(messages)
       assert %{"testRunFinished" => %{"message" => message}} = List.last(messages)
       assert message =~ "not declared in locale en_XA"
+    end
+  end
+
+  describe "read by report tooling" do
+    # A run's candidate filed under `locale`, as a runner in that locale writes it.
+    defp write_locale_run!(root, declared, locale) do
+      dir = Runs.write!(root, declared, "r1", @journey, "fr", edit: &%{&1 | locale: locale})
+      File.rename!(dir, Run.candidate_dir(root, "r1", @journey, locale))
+      Run.dir(root, "r1")
+    end
+
+    defp documents(messages),
+      do: Map.new(for(%{"gherkinDocument" => d} <- messages, do: {d["uri"], d}))
+
+    # The source, line by line, is the document: each node's keyword and name or text
+    # on the line its location names, and nothing else on any other line.
+    defp assert_source_is_document!(%{"data" => data, "uri" => uri}, documents) do
+      lines = String.split(data, "\n")
+      refute data =~ "# language:"
+      assert %{"feature" => feature} = documents[uri]
+      assert feature["language"] == "en"
+      [%{"scenario" => scenario}] = feature["children"]
+
+      expected =
+        [
+          {feature["location"], "Feature: " <> feature["name"]},
+          {scenario["location"], "  Scenario: " <> scenario["name"]}
+        ] ++ for step <- scenario["steps"], do: {step["location"], "    * " <> step["text"]}
+
+      for {%{"line" => line, "column" => column}, text} <- expected do
+        assert Enum.at(lines, line - 1) == text
+        assert column == byte_size(text) - byte_size(String.trim_leading(text)) + 1
+      end
+
+      covered = MapSet.new(expected, fn {location, _} -> location["line"] end)
+
+      for {line, n} <- Enum.with_index(lines, 1),
+          n not in covered,
+          do: assert(String.trim(line) == "")
+    end
+
+    for locale <- ["fr_CA", "en_XA"] do
+      test "a run in #{locale} has a source with no dialect header", %{
+        root: root,
+        declared: declared
+      } do
+        messages = messages!(write_locale_run!(root, declared, unquote(locale)))
+        documents = documents(messages)
+
+        for %{"source" => source} <- messages, do: assert_source_is_document!(source, documents)
+        assert [%{"language" => unquote(locale)}] = for(%{"pickle" => p} <- messages, do: p)
+        # Its journey does not declare the locale: never a pass, to any reader.
+        refute success?(messages)
+        assert read_as(messages) == %{"#{@journey}/#{unquote(locale)}" => "FAILED"}
+      end
+    end
+
+    test "every source is its document, in every locale", %{root: root, declared: declared} do
+      messages = messages!(write_run!(root, declared))
+      documents = documents(messages)
+      sources = for %{"source" => source} <- messages, do: source
+
+      assert length(sources) == 2
+      assert map_size(documents) == 2
+      for source <- sources, do: assert_source_is_document!(source, documents)
+    end
+
+    test "every pickle and pickle step names the node it comes from",
+         %{root: root, declared: declared} = ctx do
+      messages = messages!(write_run!(root, declared))
+      assert_valid!(ctx, messages)
+      documents = documents(messages)
+
+      ids =
+        for %{"gherkinDocument" => d} <- messages,
+            %{"scenario" => sc} <- d["feature"]["children"],
+            id <- [sc["id"] | Enum.map(sc["steps"], & &1["id"])],
+            do: id
+
+      assert ids == Enum.uniq(ids)
+
+      for %{"pickle" => pickle} <- messages do
+        %{"feature" => %{"children" => [%{"scenario" => scenario}]}} = documents[pickle["uri"]]
+        assert pickle["astNodeIds"] == [scenario["id"]]
+        assert pickle["name"] == scenario["name"]
+        assert pickle["location"] == scenario["location"]
+        assert length(pickle["steps"]) == length(scenario["steps"])
+
+        for {pickle_step, step} <- Enum.zip(pickle["steps"], scenario["steps"]) do
+          assert pickle_step["astNodeIds"] == [step["id"]]
+          assert pickle_step["text"] == step["text"]
+        end
+      end
+    end
+
+    test "a step whose narration spans lines, or is blank, is still one step line",
+         %{root: root, declared: declared} do
+      edit = fn manifest ->
+        texts =
+          manifest.texts
+          |> Map.put("find_the_person.narration.1", "Open the list\n\n  and   find them.")
+          |> Map.put("deactivate.narration.1", "   ")
+          |> Map.put("title", "A title\nover two lines")
+
+        %{manifest | texts: texts}
+      end
+
+      messages = messages!(write_run!(root, declared, edit))
+      documents = documents(messages)
+
+      for %{"source" => source} <- messages, do: assert_source_is_document!(source, documents)
+
+      [en | _] = for %{"pickle" => p} <- messages, do: Enum.map(p["steps"], & &1["text"])
+      assert "Open the list and find them." in en
+      assert "deactivate" in en
+
+      assert Enum.all?(
+               Map.values(documents),
+               &(&1["feature"]["name"] == "A title over two lines")
+             )
+    end
+
+    test "a case of passed steps and one unmeasured step reads as a failure, saying why",
+         %{root: root, declared: declared} do
+      edit = &Runs.step(&1, "deactivate", fn s -> %{s | cursor: nil} end)
+      messages = messages!(write_run!(root, declared, edit))
+
+      assert "PASSED" in statuses(messages)
+      assert read_as(messages) == both("FAILED")
+
+      for {_id, check} <- checks(messages) do
+        assert check["message"] =~ "step deactivate is UNKNOWN"
+        assert check["exception"]["type"] == "NotAMeasuredPass"
+      end
+    end
+
+    test "a case of an errored step and skipped ones reads as a failure, not skipped",
+         %{root: root, declared: declared} do
+      edit = fn manifest ->
+        manifest
+        |> Runs.step("leaver_is_signed_in", &%{&1 | status: :errored, error: "no browser"})
+        |> Runs.step("find_the_person", &%{&1 | status: :skipped})
+        |> Runs.step("deactivate", &%{&1 | status: :skipped})
+        |> Runs.step("their_session_is_dead", &%{&1 | status: :skipped})
+        |> Map.put(:status, :errored)
+      end
+
+      messages = messages!(write_run!(root, declared, edit))
+
+      assert Enum.sort(statuses(messages)) == ["SKIPPED", "UNKNOWN"]
+      assert read_as(messages) == both("FAILED")
+      for {_id, check} <- checks(messages), do: assert(check["message"] =~ "the run errored")
+    end
+
+    test "summary reads each case's evidence check apart from its steps",
+         %{root: root, declared: declared} do
+      clean = messages!(write_run!(root, declared))
+      assert {:ok, %{cases: cases}} = summary(clean)
+      assert Enum.all?(cases, &(&1.check == "PASSED"))
+      assert Enum.all?(cases, &(length(&1.steps) == length(declared[@journey].ir["steps"])))
+
+      retried = messages!(write_run!(Runs.root(%{test: :retried}), declared, &%{&1 | retries: 1}))
+      assert {:ok, %{run_success: false, cases: cases}} = summary(retried)
+      assert Enum.all?(cases, &(&1.check == "FAILED"))
     end
   end
 

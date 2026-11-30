@@ -11,17 +11,24 @@ defmodule AshJourneys.Messages do
 
   ## The stream
 
-  `meta`, then `testRunStarted`, then for each journey and locale of the run (in that
-  order): a `source` (the journey as plain Gherkin text, so a viewer has something to
-  show), a `pickle` (one pickle step per test step), a `testCase`, a
-  `testCaseStarted`, a `testStepStarted` and `testStepFinished` per step with the
-  step's figures as attachments between them, and a `testCaseFinished`; and last
-  `testRunFinished`. There is no `gherkinDocument`: the pickle is built from the
-  declaration and the manifest, and its step text is the step's first narration as
-  the run resolved it in its locale, or the step's name.
+  `meta`, the `hook` of the evidence check (below), then `testRunStarted`, then for
+  each journey and locale of the run (in that order): a `source` (the journey as
+  Gherkin text), its `gherkinDocument`, a `pickle` (what compiling that document
+  gives), a `testCase`, a `testCaseStarted`, a `testStepStarted` and
+  `testStepFinished` per step with the step's figures as attachments between them,
+  then the evidence check's, and a `testCaseFinished`; and last `testRunFinished`.
+  Report tooling resolves a pickle through its document (`@cucumber/query`'s lineage),
+  so every pickle and pickle step names the scenario and step it comes from.
+
+  The source is one feature (the journey's title) with one scenario (its goal) whose
+  steps are `*` steps: the step's first narration as the run resolved it in its
+  locale, or the step's name. Its keywords are always Gherkin's English ones and it
+  has no `# language:` header, since a run's locale is a Gettext locale (`fr_CA`, a
+  pseudo-locale), not a Gherkin dialect; the run's locale is the pickle's `language`.
 
   The test steps are the declared steps, in the declared order, then any step the
-  run recorded that the declaration does not have (or recorded twice).
+  run recorded that the declaration does not have (or recorded twice), then the
+  evidence check.
 
   ## Statuses, honestly
 
@@ -47,6 +54,17 @@ defmodule AshJourneys.Messages do
 
   `testRunFinished.success` is true only when every manifest passed with no retry, in
   a locale its journey declares, and every one of its steps is `PASSED`.
+
+  ## The evidence check
+
+  Report tooling judges a test case by its most severe step, and Cucumber ranks
+  `UNKNOWN` below `PASSED` and `SKIPPED` below everything else: a case of passed steps
+  and one unmeasured step would read as a pass, and one of an `UNKNOWN` step and
+  skipped ones as skipped. So each test case ends with one more test step, an
+  `AFTER_TEST_CASE` hook named "a measured pass on the first attempt": `PASSED` when
+  the case would count towards `testRunFinished.success`, else `FAILED` with every
+  reason it does not as its message. A case is a pass to a reader only when it is one
+  here.
 
   The lock is not read: a run on another browser build than the lock pins, or one
   whose texts no longer resolve as they did, still reports what it measured.
@@ -74,6 +92,7 @@ defmodule AshJourneys.Messages do
   alias AshJourneys.Manifest.{Figure, Step}
 
   @protocol_version "35.0.0"
+  @check_hook "hook:evidence-check"
   @epoch %{"seconds" => 0, "nanos" => 0}
   @media_types %{".png" => "image/png", ".jpg" => "image/jpeg", ".jpeg" => "image/jpeg"}
 
@@ -110,7 +129,11 @@ defmodule AshJourneys.Messages do
     cases = Enum.map(candidates, &test_case(&1, declared[&1.manifest.journey], embed?))
     run_id = first.manifest.run_id
 
-    [%{"meta" => meta(first.manifest)}, %{"testRunStarted" => run_started(run_id)}] ++
+    [
+      %{"meta" => meta(first.manifest)},
+      %{"hook" => check_hook()},
+      %{"testRunStarted" => run_started(run_id)}
+    ] ++
       Enum.flat_map(cases, & &1.messages) ++
       [%{"testRunFinished" => run_finished(run_id, cases)}]
   end
@@ -129,6 +152,15 @@ defmodule AshJourneys.Messages do
       "runtime" => %{"name" => browser.name, "version" => browser.version},
       "os" => %{"name" => "unknown"},
       "cpu" => %{"name" => "unknown"}
+    }
+  end
+
+  defp check_hook do
+    %{
+      "id" => @check_hook,
+      "name" => "a measured pass on the first attempt",
+      "type" => "AFTER_TEST_CASE",
+      "sourceReference" => %{}
     }
   end
 
@@ -162,7 +194,9 @@ defmodule AshJourneys.Messages do
       steps
       |> Enum.map(&doubt(&1, doubts))
       |> Enum.with_index(1)
-      |> Enum.map(fn {step, n} -> Map.put(step, :key, "#{n}.#{step.name}") end)
+      |> Enum.map(fn {step, n} ->
+        Map.merge(step, %{key: "#{n}.#{step.name}", text: step_text(manifest, step.name)})
+      end)
 
     problems =
       checks ++
@@ -177,11 +211,13 @@ defmodule AshJourneys.Messages do
       messages:
         [
           %{"source" => source(id, manifest, steps)},
+          %{"gherkinDocument" => gherkin_document(id, manifest, steps)},
           %{"pickle" => pickle(id, manifest, steps)},
           %{"testCase" => case_definition(id, manifest, steps)},
           %{"testCaseStarted" => case_started(id, manifest.retries)}
         ] ++
           Enum.flat_map(steps, &step_messages(id, &1, embed?)) ++
+          check_messages(id, problems) ++
           [%{"testCaseFinished" => case_finished(id)}]
     }
   end
@@ -267,6 +303,9 @@ defmodule AshJourneys.Messages do
     }
   end
 
+  # The source's lines: the feature on line 1, the scenario on line 3, step n on line 3 + n.
+  @scenario_line 3
+
   defp source(id, manifest, steps) do
     %{
       "uri" => uri(id),
@@ -274,30 +313,69 @@ defmodule AshJourneys.Messages do
       "data" =>
         Enum.join(
           [
-            "# language: #{manifest.locale}",
-            "Feature: #{one_line(title(manifest))}",
+            "Feature: #{title(manifest)}",
             "",
-            "  Scenario: #{one_line(manifest.texts["goal"] || title(manifest))}"
-          ] ++ Enum.map(steps, &"    * #{one_line(step_text(manifest, &1.name))}"),
+            "  Scenario: #{scenario_name(manifest)}"
+          ] ++ Enum.map(steps, &"    * #{&1.text}"),
           "\n"
         ) <> "\n"
     }
   end
 
+  # What @cucumber/gherkin's parser builds from `source/3`, with ids of its own.
+  defp gherkin_document(id, manifest, steps) do
+    scenario = %{
+      "id" => scenario_id(id),
+      "location" => %{"line" => @scenario_line, "column" => 3},
+      "tags" => [],
+      "keyword" => "Scenario",
+      "name" => scenario_name(manifest),
+      "description" => "",
+      "examples" => [],
+      "steps" =>
+        for {step, n} <- Enum.with_index(steps, 1) do
+          %{
+            "id" => gherkin_step_id(id, step),
+            "location" => %{"line" => @scenario_line + n, "column" => 5},
+            "keyword" => "* ",
+            "keywordType" => "Unknown",
+            "text" => step.text
+          }
+        end
+    }
+
+    %{
+      "uri" => uri(id),
+      "comments" => [],
+      "feature" => %{
+        "location" => %{"line" => 1, "column" => 1},
+        "tags" => [],
+        "language" => "en",
+        "keyword" => "Feature",
+        "name" => title(manifest),
+        "description" => "",
+        "children" => [%{"scenario" => scenario}]
+      }
+    }
+  end
+
+  # What compiling the document gives, but in the run's locale.
   defp pickle(id, manifest, steps) do
     %{
       "id" => "pickle:" <> id,
       "uri" => uri(id),
-      "name" => title(manifest),
+      "location" => %{"line" => @scenario_line, "column" => 3},
+      "name" => scenario_name(manifest),
       "language" => manifest.locale,
-      "astNodeIds" => ["scenario:" <> id],
+      "astNodeIds" => [scenario_id(id)],
       "tags" => [],
       "steps" =>
         for step <- steps do
           %{
             "id" => pickle_step_id(id, step),
-            "text" => step_text(manifest, step.name),
-            "astNodeIds" => [test_step_id(id, step)]
+            "text" => step.text,
+            "type" => "Unknown",
+            "astNodeIds" => [gherkin_step_id(id, step)]
           }
         end
     }
@@ -309,9 +387,10 @@ defmodule AshJourneys.Messages do
       "pickleId" => "pickle:" <> id,
       "testRunStartedId" => manifest.run_id,
       "testSteps" =>
-        for step <- steps do
-          %{"id" => test_step_id(id, step), "pickleStepId" => pickle_step_id(id, step)}
-        end
+        for(
+          step <- steps,
+          do: %{"id" => test_step_id(id, step), "pickleStepId" => pickle_step_id(id, step)}
+        ) ++ [%{"id" => check_step_id(id), "hookId" => @check_hook}]
     }
   end
 
@@ -331,6 +410,36 @@ defmodule AshJourneys.Messages do
     [%{"testStepStarted" => Map.put(refs, "timestamp", @epoch)}] ++
       Enum.map(figures, &%{attachment_key(embed?) => attachment(&1, refs, embed?)}) ++
       [%{"testStepFinished" => finished}]
+  end
+
+  defp check_messages(id, problems) do
+    refs = %{"testCaseStartedId" => started_id(id), "testStepId" => check_step_id(id)}
+
+    result =
+      case problems do
+        [] ->
+          %{"status" => "PASSED"}
+
+        _ ->
+          reason = Enum.join(problems, "; ")
+
+          %{
+            "status" => "FAILED",
+            "message" => reason,
+            "exception" => %{"type" => "NotAMeasuredPass", "message" => reason}
+          }
+      end
+
+    finished =
+      Map.merge(refs, %{
+        "testStepResult" => Map.put(result, "duration", %{"seconds" => 0, "nanos" => 0}),
+        "timestamp" => @epoch
+      })
+
+    [
+      %{"testStepStarted" => Map.put(refs, "timestamp", @epoch)},
+      %{"testStepFinished" => finished}
+    ]
   end
 
   defp attachment_key(true), do: "attachment"
@@ -384,7 +493,8 @@ defmodule AshJourneys.Messages do
 
   @doc """
   What a stream records, read back from its NDJSON: `%{run_success:, cases: [%{id:,
-  steps: [%{name:, status:, message:, figures: [sha256]}]}]}`. Figure digests come
+  check:, steps: [%{name:, status:, message:, figures: [sha256]}]}]}`, where `check`
+  is the status of the case's evidence check. Figure digests come
   from the `#sha256=` fragment of an external attachment's url, or from the bytes of
   an embedded one. `{:error, problems}` for bytes that are not a message stream.
   """
@@ -414,9 +524,15 @@ defmodule AshJourneys.Messages do
 
     steps =
       for %{"testCase" => test_case} <- envelopes,
-          step <- test_case["testSteps"],
+          %{"pickleStepId" => pickle_step} = step <- test_case["testSteps"],
           into: %{},
-          do: {step["id"], {test_case["id"], texts[step["pickleStepId"]]}}
+          do: {step["id"], {test_case["id"], texts[pickle_step]}}
+
+    checks =
+      for %{"testCase" => test_case} <- envelopes,
+          %{"hookId" => @check_hook} = step <- test_case["testSteps"],
+          into: %{},
+          do: {step["id"], test_case["id"]}
 
     figures =
       Enum.group_by(
@@ -430,8 +546,14 @@ defmodule AshJourneys.Messages do
         &elem(&1, 1)
       )
 
+    verdicts =
+      for %{"testStepFinished" => f} <- envelopes,
+          case_id = checks[f["testStepId"]],
+          into: %{},
+          do: {case_id, f["testStepResult"]["status"]}
+
     finished =
-      for %{"testStepFinished" => f} <- envelopes do
+      for %{"testStepFinished" => f} <- envelopes, Map.has_key?(steps, f["testStepId"]) do
         {case_id, name} = steps[f["testStepId"]]
 
         {case_id,
@@ -448,7 +570,11 @@ defmodule AshJourneys.Messages do
         List.first(for %{"testRunFinished" => %{"success" => success}} <- envelopes, do: success),
       cases:
         for {case_id, group} <- Enum.group_by(finished, &elem(&1, 0), &elem(&1, 1)) do
-          %{id: String.replace_prefix(case_id, "case:", ""), steps: group}
+          %{
+            id: String.replace_prefix(case_id, "case:", ""),
+            check: verdicts[case_id],
+            steps: group
+          }
         end
     }
   end
@@ -465,10 +591,15 @@ defmodule AshJourneys.Messages do
   defp media_type(file),
     do: Map.get(@media_types, Path.extname(file), "application/octet-stream")
 
-  defp title(manifest), do: manifest.texts["title"] || manifest.journey
+  # Names and step texts are one line each, so each is one line of the source.
+  defp title(manifest), do: one_line(manifest.texts["title"], manifest.journey)
+
+  defp scenario_name(manifest), do: one_line(manifest.texts["goal"], title(manifest))
 
   # The step's first narration as the run resolved it, else its name.
-  defp step_text(manifest, name) do
+  defp step_text(manifest, name), do: one_line(narration(manifest, name), name)
+
+  defp narration(manifest, name) do
     prefix = name <> ".narration."
 
     manifest.texts
@@ -481,15 +612,31 @@ defmodule AshJourneys.Messages do
       end
     end)
     |> case do
-      [] -> name
+      [] -> nil
       found -> found |> Enum.min_by(&elem(&1, 0)) |> elem(1)
     end
   end
 
-  defp one_line(text), do: text |> String.split() |> Enum.join(" ")
+  # `text` on one line, or `fallback` when that leaves nothing. The ends are trimmed of
+  # every space a Gherkin parser trims (no-break spaces too), so the parsed text is this.
+  defp one_line(text, fallback) do
+    case String.split(text || "") do
+      [] ->
+        fallback
+
+      words ->
+        case Regex.replace(~r/^[\s\x{FEFF}]+|[\s\x{FEFF}]+$/u, Enum.join(words, " "), "") do
+          "" -> fallback
+          line -> line
+        end
+    end
+  end
 
   defp uri(id), do: "journeys/#{id}.feature"
   defp started_id(id), do: "started:" <> id
   defp test_step_id(id, step), do: "step:#{id}/#{step.key}"
+  defp check_step_id(id), do: "check:" <> id
+  defp scenario_id(id), do: "scenario:" <> id
+  defp gherkin_step_id(id, step), do: "gherkin-step:#{id}/#{step.key}"
   defp pickle_step_id(id, step), do: "pickle-step:#{id}/#{step.key}"
 end
