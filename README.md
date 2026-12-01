@@ -342,8 +342,9 @@ that declares ash_paper at any other ref, or without one, gets "Dependencies hav
 diverged" from `mix deps.get`, including a project that has ash_journeys only in
 `:test`. So a bump of ash_journeys that moves its ash_paper ref moves the
 project's ref with it. A project that must keep another ash_paper declares it with
-`override: true` instead; the rendering modules then compile against that
-ash_paper, so it must have everything they use.
+`override: true` instead. The rendering modules compile only with an ash_paper
+that has figures (`AshPaper.Raster`); with an older one they are skipped, the rest
+of ash_journeys compiles, and the task says it needs a newer ash_paper.
 
 ```elixir
 config :ash_journeys, manual_theme: {MyApp.Paper, :theme, ["plain"]}

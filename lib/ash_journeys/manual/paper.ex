@@ -1,4 +1,6 @@
-if Code.ensure_loaded?(AshPaper.Render) do
+# Compiled only with an ash_paper that has figures (AshPaper.Raster), the newest kernel this
+# uses: an older one, kept by a project with `override: true`, skips it rather than failing.
+if Code.ensure_loaded?(AshPaper.Raster) do
   defmodule AshJourneys.Manual.Paper do
     @moduledoc """
     A manual as a PDF, rendered by ash_paper. Compiled only when ash_paper is

@@ -1,4 +1,6 @@
-if Code.ensure_loaded?(AshPaper.Schema) do
+# Compiled only with an ash_paper that has figures (AshPaper.Raster), the newest kernel this
+# uses: an older one, kept by a project with `override: true`, skips it rather than failing.
+if Code.ensure_loaded?(AshPaper.Raster) do
   defmodule AshJourneys.Manual.Paper.Schema do
     @moduledoc """
     What a manual's PDF may state, read from a plain map
