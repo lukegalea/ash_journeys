@@ -87,6 +87,7 @@ defmodule AshJourneys.DriftTest do
 
   describe "the tasks" do
     setup %{root: root} do
+      previous = Application.fetch_env!(:ash_journeys, :journeys)
       Application.put_env(:ash_journeys, :journeys, [AshJourneys.Test.Offboarding])
       Mix.shell(Mix.Shell.Process)
       cwd = File.cwd!()
@@ -95,7 +96,7 @@ defmodule AshJourneys.DriftTest do
       on_exit(fn ->
         File.cd!(cwd)
         Mix.shell(Mix.Shell.IO)
-        Application.delete_env(:ash_journeys, :journeys)
+        Application.put_env(:ash_journeys, :journeys, previous)
       end)
     end
 

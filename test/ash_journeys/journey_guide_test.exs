@@ -19,11 +19,12 @@ defmodule AshJourneys.JourneyGuideTest do
     for locale <- ["en", "fr"], do: Runs.write!(root, declared, "ci-1", @journey, locale)
     assert {:ok, _} = Approval.approve(root, "ci-1", declared, ci: Runs.ci())
 
+    previous = Application.fetch_env!(:ash_journeys, :journeys)
     Application.put_env(:ash_journeys, :journeys, [AshJourneys.Test.Offboarding])
     Application.put_env(:ash_journeys, :root, root)
 
     on_exit(fn ->
-      Application.delete_env(:ash_journeys, :journeys)
+      Application.put_env(:ash_journeys, :journeys, previous)
       Application.delete_env(:ash_journeys, :root)
     end)
 
