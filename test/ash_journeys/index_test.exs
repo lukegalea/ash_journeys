@@ -48,6 +48,7 @@ defmodule AshJourneys.IndexTest do
                       action: :deactivate
                     }
                   ],
+                  forms: [],
                   transitions: [],
                   tasks: []
                 }}

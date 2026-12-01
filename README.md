@@ -279,7 +279,7 @@ approved file byte for byte.
 | Function | Answers |
 |---|---|
 | `for_surface(declared, surface)` | The journeys that open, land on or act on a surface. |
-| `references(journey)` | A journey's surfaces (opened, landed on, acted on), the tables it frames or acts in, each row action with the Ash resource and action it runs, from the surface's A2UI manifest, each state-machine edge (resource, action, from, to) a row action or submitted form may take, and each process task it expects, with its state and subject. |
+| `references(journey)` | A journey's surfaces (opened, landed on, acted on), the tables it frames or acts in, each row action and each submitted form with the Ash resource and action it runs, from the surface's A2UI manifest, each state-machine edge (resource, action, from, to) a row action or submitted form may take, and each process task it expects, with its state and subject. |
 | `status(root, lock, journey, locale)` | `{:proven, %{commit:, run_id:, browser:, locale:}}` from the approved run's manifest, or `{:not_proven, refusal, reasons}` from `AshJourneys.Lock.verify/6`. |
 | `guide(root, lock, journey, locale)` | The journey in a locale as a guide shows it: its title, goal, outcome and steps (narration as the approved run recorded it, figures by digest) only when it is proven. |
 
