@@ -35,3 +35,21 @@ jobs:
       - run: mix spark.formatter --extensions AshJourneys.Dsl,AshJourneys.Manual.Dsl --check
       - run: mix compile --warnings-as-errors
       - run: mix test
+      # The core carries no ash_paper type: without the optional dependencies it
+      # compiles cleanly, and the manual task says what it needs. In the dev env,
+      # so the test build (and its fixtures) keep their optional dependencies.
+      - name: Compile without optional dependencies
+        env:
+          MIX_ENV: dev
+        run: mix compile --no-optional-deps --warnings-as-errors --force
+      - name: Without ash_paper, the manual task says it is needed
+        env:
+          MIX_ENV: dev
+        run: |
+          if out=$(mix do compile --no-optional-deps + ash_journeys.manual 2>&1); then
+            echo "$out"
+            echo "ash_journeys.manual ran without ash_paper"
+            exit 1
+          fi
+          echo "$out"
+          grep -q "ash_journeys.manual needs ash_paper" <<< "$out"

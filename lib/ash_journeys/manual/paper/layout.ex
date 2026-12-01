@@ -1,0 +1,18 @@
+if Code.ensure_loaded?(AshPaper.Layout) do
+  defmodule AshJourneys.Manual.Paper.Layout do
+    @moduledoc """
+    The manual's layout (`manual.typ` beside this file): the title, a contents
+    list, and a section per journey with its heading, its goal, its steps as an
+    exact table and its proof line. Compiled only when ash_paper is present.
+
+    A host that renders manuals adds this module to
+    `config :ash_paper, layouts: [...]`, so `mix paper.lock` locks its hash and a
+    change to it shows as drift in the host's `priv/paper.lock.json`.
+    """
+
+    use AshPaper.Layout,
+      key: :ash_journeys_manual,
+      version: 1,
+      path: Path.expand("manual.typ", __DIR__)
+  end
+end

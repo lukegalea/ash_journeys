@@ -36,6 +36,10 @@ defmodule AshJourneys.MixProject do
       {:ash_a2ui, github: "lukegalea/ash_a2ui", optional: true},
       {:ash_bpmn, github: "lukegalea/ash_bpmn", optional: true},
       {:ash_state_machine, "~> 0.2", optional: true},
+      {:ash_paper,
+       github: "lukegalea/ash_paper",
+       ref: "dd2b7cdda9e66880704b2d151ac8a964bec2a893",
+       optional: true},
       {:ex_doc, "~> 0.38", only: :dev, runtime: false},
       {:jsv, "~> 0.26", only: :test, runtime: false},
       {:sourceror, "~> 1.7", only: [:dev, :test], runtime: false}

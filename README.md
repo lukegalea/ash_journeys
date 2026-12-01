@@ -322,7 +322,67 @@ There is no partial manual.
 
 A manual has its own content hash (`hash/1`) over its declaration and the fixed
 strings. The journeys keep theirs: declaring a manual changes no journey's hash
-and no lock entry. This package does not render manuals.
+and no lock entry.
+
+### The PDF
+
+`mix ash_journeys.manual` renders each configured manual in each of its locales
+as `priv/journeys/manuals/<manual>/<locale>.pdf`, with
+[ash_paper](https://github.com/lukegalea/ash_paper). ash_paper is an optional
+dependency: add it beside ash_journeys, at the ref this package's `mix.exs` pins,
+and name the theme the manuals render with, a call that returns an
+`AshPaper.Theme`:
+
+```elixir
+{:ash_paper, github: "lukegalea/ash_paper", ref: "<the ref ash_journeys pins>"}
+```
+
+```elixir
+config :ash_journeys, manual_theme: {MyApp.Paper, :theme, ["plain"]}
+```
+
+The modules that render (`AshJourneys.Manual.Paper` and its `Schema` and
+`Layout`) compile only when ash_paper is present; without it the core compiles
+the same (CI runs `mix compile --no-optional-deps --warnings-as-errors`), and the
+task says it needs ash_paper and exits non-zero.
+
+The PDF has the manual's title, a contents list (each journey's title and page,
+also as PDF bookmarks), and a section per journey: its title, its goal, a table of
+its steps (number, who, what to do, with each `ui/1` label in bold and the notes
+after the narration) and the line naming the run that proves it. Before anything is
+written, each PDF must pass two checks:
+
+1. ash_paper reads it back against the payload it rendered, and every block must
+   pass, never `:failed` or `:unmeasured`;
+2. each step cell, heading and goal, as the read-back reads it, must equal what the
+   declaration resolves to now (`AshJourneys.L10n.texts/3`, the persona label and
+   the notes' words, translated afresh), computed without the payload. A step
+   printed in the wrong row, under the wrong persona or with other words fails,
+   naming the manual, locale, journey and step.
+
+When any manual or locale fails either check, or a journey it holds is not proven,
+nothing is written.
+
+A manual is derived, never approved: the journeys' approvals are the only human
+sign-off. The task writes `priv/journeys/manuals.lock.json` (`AshJourneys.Manual.Lock`),
+which records, per manual and locale, the PDF's SHA-256, its document id and page
+count, the manual's hash, the layout, schema and theme hashes, ash_paper's pins
+(Typst, the fonts and the kernel files), and each journey's declaration hash and
+approved `manifest_sha256`. `mix ash_journeys.manual --check` makes every manual
+again and fails, naming each difference, when a PDF's bytes or any lock field is
+not what it makes now: after a journey is approved again, or the manual, the
+theme, the layout, the schema or ash_paper's pins change, or when a PDF or the
+lock was edited by hand. After `mix ash_journeys.approve`, the task lists the
+manuals the approval made stale; it does not render them.
+
+The layout and schema are ash_paper's to lock as well: add them to the host's
+lists, so a change to either shows as drift in `priv/paper.lock.json`:
+
+```elixir
+config :ash_paper,
+  schemas: [AshJourneys.Manual.Paper.Schema],
+  layouts: [AshJourneys.Manual.Paper.Layout]
+```
 
 ## In-app help and agent answers
 
@@ -413,5 +473,6 @@ The package is pinned by GitHub ref and is not on Hex:
 
 ash_a2ui, ash_bpmn and ash_state_machine are optional dependencies: add the ones
 your journeys name surfaces' tables and forms, process tasks or transitions through.
+ash_paper is optional too: add it to render manuals (see [The PDF](#the-pdf)).
 
 MIT licensed.

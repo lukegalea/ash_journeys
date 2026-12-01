@@ -24,3 +24,17 @@ defmodule AshJourneys.Test.UntranslatedManual do
     persona :admin, "Administrator"
   end
 end
+
+defmodule AshJourneys.Test.LeaverManual do
+  @moduledoc "Fixture: a manual of one journey, in English and French, for the tasks."
+
+  use AshJourneys.Manual
+
+  manual :leavers do
+    title "Administering people and teams"
+    journeys [:revoke_a_leavers_access]
+    locales [:en, :fr]
+    persona :admin, "Administrator"
+    persona :leaver, "The person leaving"
+  end
+end

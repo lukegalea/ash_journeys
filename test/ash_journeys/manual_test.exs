@@ -354,12 +354,20 @@ defmodule AshJourneys.ManualTest do
     end
   end
 
-  test "no module of the package references the rendering package" do
-    hits =
-      for path <- Path.wildcard("lib/**/*.ex"),
-          File.read!(path) =~ ~r/AshPaper|:ash_paper/,
-          do: path
+  # CI also compiles the package with `--no-optional-deps --warnings-as-errors`.
+  test "only the optional paper adapter references the rendering package, and only when it is loaded" do
+    adapter = [
+      "lib/ash_journeys/manual/paper.ex" | Path.wildcard("lib/ash_journeys/manual/paper/*.ex")
+    ]
 
-    assert hits == []
+    for path <- Path.wildcard("lib/**/*.ex"), path not in adapter do
+      refute File.read!(path) =~ ~r/AshPaper\.(?!Render\))/,
+             "#{path} names an ash_paper module outside the adapter"
+    end
+
+    for path <- adapter do
+      assert File.read!(path) =~ ~r/\Aif Code\.ensure_loaded\?\(AshPaper\.\w+\) do\n/,
+             "#{path} does not compile only when ash_paper is loaded"
+    end
   end
 end

@@ -49,6 +49,8 @@ defmodule AshJourneys.Manual do
   have their own hashes and approved runs.
 
   Rendering a manual is not this module's concern: it carries no rendering types.
+  The PDF is `AshJourneys.Manual.Paper`'s (`mix ash_journeys.manual`), which
+  compiles only when the optional ash_paper is present.
   """
 
   use Spark.Dsl, default_extensions: [extensions: [AshJourneys.Manual.Dsl]]
