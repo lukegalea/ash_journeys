@@ -337,6 +337,15 @@ and name the theme the manuals render with, a call that returns an
 {:ash_paper, github: "lukegalea/ash_paper", ref: "<the ref ash_journeys pins>"}
 ```
 
+Mix holds a project to that ref even though the dependency is optional: a project
+that declares ash_paper at any other ref, or without one, gets "Dependencies have
+diverged" from `mix deps.get`, including a project that has ash_journeys only in
+`:test`. So a bump of ash_journeys that moves its ash_paper ref moves the
+project's ref with it. A project that must keep another ash_paper declares it with
+`override: true` instead. The rendering modules compile only with an ash_paper
+that has figures (`AshPaper.Raster`); with an older one they are skipped, the rest
+of ash_journeys compiles, and the task says it needs a newer ash_paper.
+
 ```elixir
 config :ash_journeys, manual_theme: {MyApp.Paper, :theme, ["plain"]}
 ```
@@ -356,9 +365,11 @@ neutral), at the text width, never re-cropped or resized, with the step's first
 `say` as its alt text. Before anything is written, each PDF must pass two checks:
 
 1. ash_paper reads it back against the payload it rendered, and every block must
-   pass, never `:failed` or `:unmeasured`. Each figure is checked by its pixels:
-   exactly one image is printed between its marks, and its decoded pixels hash to
-   the published figure's (`AshPaper.Raster.hash/1`);
+   pass, never `:failed` or `:unmeasured`. The steps must print in order, each cell
+   whole: a word no line can break that runs past its column or off the page fails.
+   Each figure is checked by its pixels: it is printed once, exactly one image is
+   printed between its marks, and its decoded pixels hash to the published
+   figure's (`AshPaper.Raster.hash/1`); an image that is no figure's fails;
 2. each step cell, heading and goal, as the read-back reads it, must equal what the
    declaration resolves to now (`AshJourneys.L10n.texts/3`, the persona label and
    the notes' words, translated afresh), and each step's figures, and no others,

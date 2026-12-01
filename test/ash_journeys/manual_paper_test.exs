@@ -67,6 +67,20 @@ defmodule AshJourneys.ManualPaperTest do
 
   defp bound, do: Keyword.take(Paper.limits(), [:max_figure_pixels])
 
+  # The manual rendered under its own layout with `from` replaced by `to`: a layout that prints
+  # the same payload otherwise than the manual's does.
+  defp edited(payload, content, opts, from, to) do
+    %{key: key, version: version, source: source} = AshPaper.Layout.of(Paper.Layout)
+    assert String.contains?(source, from)
+    layout = AshPaper.Layout.compile!(key, version, String.replace(source, from, to))
+    figures = [figures: Paper.figures(content)]
+
+    {:ok, rendered} =
+      Render.render(layout, opts[:theme], payload, [], figures ++ Paper.limits())
+
+    rendered
+  end
+
   defp cell(payload, journey, row, column) do
     section = Enum.at(payload.sections, journey)
     Enum.at(section["tables"]["steps"], row)[column]
@@ -363,6 +377,46 @@ defmodule AshJourneys.ManualPaperTest do
                ~s|manual administrators (en): revoke_a_leavers_access, step find_the_person: the figures after its row are ["2-people", "2-deactivated"]; the declaration says ["2-people"]|,
                ~s|manual administrators (en): revoke_a_leavers_access, step deactivate: the figures after its row are []; the declaration says ["3-deactivated"]|
              ]
+    end
+
+    test "steps printed in another order fail read-back, so the gate refuses the manual",
+         %{declared: declared, manual: manual, opts: opts} = context do
+      {payload, _rendered, content} = built(context, "en")
+
+      rendered =
+        edited(
+          payload,
+          content,
+          opts,
+          ".enumerate().map(((i, row)) =>",
+          ".enumerate().rev().map(((i, row)) =>"
+        )
+
+      assert {:error, ["manual administrators (en): read-back is failed, not passed" | problems]} =
+               Paper.gate(rendered, payload, opts[:theme], declared, manual, opts)
+
+      assert "  {:mismatch, :order, \"journeys/0/steps/1\"}" in problems
+    end
+
+    test "a step's figure printed again under another step fails read-back, so the gate refuses it",
+         %{declared: declared, manual: manual, opts: opts} = context do
+      {payload, _rendered, content} = built(context, "en")
+      [first | _] = hd(payload.sections)["figures"]
+
+      rendered =
+        edited(
+          payload,
+          content,
+          opts,
+          "for f in shown { paper-section-figure(s, f.key) }",
+          "for f in shown { paper-section-figure(s, f.key) }\n" <>
+            "          if i == 2 { paper-section-figure(s, figures.first().key) }"
+        )
+
+      assert {:error, ["manual administrators (en): read-back is failed, not passed" | problems]} =
+               Paper.gate(rendered, payload, opts[:theme], declared, manual, opts)
+
+      assert "  {:mismatch, :figure, \"journeys/0/#{first["key"]}\"}" in problems
     end
 
     test "an approved figure swapped on disk is refused as altered before anything renders", %{

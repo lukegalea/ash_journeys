@@ -96,17 +96,23 @@ defmodule Mix.Tasks.AshJourneys.Manual do
     end
   end
 
-  # The adapter compiles only when ash_paper is present. A project whose ash_journeys
-  # was compiled before ash_paper arrived keeps that build until it is recompiled.
+  # The adapter compiles only when an ash_paper with figures is present. A project whose
+  # ash_journeys was compiled before ash_paper arrived keeps that build until it is recompiled.
   defp paper! do
     cond do
       Code.ensure_loaded?(AshJourneys.Manual.Paper) ->
         :ok
 
-      Code.ensure_loaded?(AshPaper.Render) ->
+      Code.ensure_loaded?(AshPaper.Raster) ->
         Mix.raise(
           "ash_journeys.manual: ash_journeys was compiled before ash_paper was available; " <>
             "run mix deps.compile ash_journeys --force"
+        )
+
+      Code.ensure_loaded?(AshPaper.Render) ->
+        Mix.raise(
+          "ash_journeys.manual needs an ash_paper with figures; this project's is older: " <>
+            ~s(declare {:ash_paper, github: "lukegalea/ash_paper", ref: "<the ref ash_journeys pins>"})
         )
 
       true ->

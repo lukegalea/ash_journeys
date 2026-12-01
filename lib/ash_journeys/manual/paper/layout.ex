@@ -1,4 +1,4 @@
-if Code.ensure_loaded?(AshPaper.Layout) do
+if Code.ensure_loaded?(AshPaper.Raster) do
   defmodule AshJourneys.Manual.Paper.Layout do
     @moduledoc """
     The manual's layout (`manual.typ` beside this file): the title, a contents
