@@ -120,6 +120,7 @@ defmodule AshJourneys.Manifest do
     |> step_fields()
     |> then(&if(step.bound == %{}, do: &1, else: Map.put(&1, "bound", step.bound)))
     |> then(&if(step.tasks == [], do: &1, else: Map.put(&1, "tasks", stringify(step.tasks))))
+    |> then(&if(step.shown == [], do: &1, else: Map.put(&1, "shown", step.shown)))
   end
 
   defp step_fields(%Step{} = step) do
@@ -260,8 +261,8 @@ defmodule AshJourneys.Manifest do
     )
   end
 
-  # `bound` and `tasks` are optional: a step that binds nothing, or expects no
-  # task, does not record them.
+  # `bound`, `tasks` and `shown` are optional: a step that binds nothing,
+  # expects no task, or expects nothing shown, does not record them.
   defp step(map, path) do
     {bound, bound_problems} =
       optional(map, "bound", %{}, Json.object(&bound/2), path)
@@ -269,12 +270,17 @@ defmodule AshJourneys.Manifest do
     {tasks, task_problems} =
       optional(map, "tasks", [], Json.list(Json.object(&task/2)), path)
 
-    case step_record(Map.drop(map, ["bound", "tasks"]), path) do
-      {%Step{} = step, []} when bound_problems == [] and task_problems == [] ->
-        {%{step | bound: bound, tasks: tasks}, []}
+    {shown, shown_problems} =
+      optional(map, "shown", [], Json.list(Json.object(&shown/2)), path)
+
+    optional_problems = bound_problems ++ task_problems ++ shown_problems
+
+    case step_record(Map.drop(map, ["bound", "tasks", "shown"]), path) do
+      {%Step{} = step, []} when optional_problems == [] ->
+        {%{step | bound: bound, tasks: tasks, shown: shown}, []}
 
       {_step, problems} ->
-        {nil, problems ++ bound_problems ++ task_problems}
+        {nil, problems ++ optional_problems}
     end
   end
 
@@ -293,6 +299,22 @@ defmodule AshJourneys.Manifest do
       subject: Json.string(),
       instance: Json.string()
     )
+  end
+
+  defp shown(%{"type" => "section"} = map, path), do: shown(map, path, ~w(type section))
+  defp shown(%{"type" => "field"} = map, path), do: shown(map, path, ~w(type in field))
+
+  defp shown(map, path),
+    do: {nil, ["#{path}: expected a section or a field shown, got #{inspect(map)}"]}
+
+  defp shown(map, path, keys) do
+    problems =
+      Json.unknown_keys(map, keys, path) ++
+        for key <- keys,
+            not (is_binary(map[key]) and map[key] != ""),
+            do: "#{path}.#{key}: expected a non-empty string, got #{inspect(map[key])}"
+
+    {if(problems == [], do: map), problems}
   end
 
   defp bound(map, path) do

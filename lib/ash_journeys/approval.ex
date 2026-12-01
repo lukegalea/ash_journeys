@@ -21,6 +21,9 @@ defmodule AshJourneys.Approval do
       records no binding it does not declare;
     * a step that expects a process task (`expect task:`) recorded that task, in
       the state it expects, and records no task it does not expect;
+    * a step that expects the page to show sections or fields (`expect shows:`)
+      recorded each as shown, and records nothing shown it does not expect, so a
+      runner that does not check them cannot pass the step;
     * every declared figure, and nothing else, was captured on a settled page, with
       its raster measured, its highlight box when it declares a highlight, and a
       file whose bytes and pixels hash to what the manifest says;
@@ -466,7 +469,8 @@ defmodule AshJourneys.Approval do
   cursor window, an expected trace not recorded, a record a `submit … as:` binds
   not recorded (or one recorded that it does not bind), an expected process task
   not recorded in the state it expects (or one recorded that it does not expect),
-  or a declared figure missing,
+  something it expects the page to show not recorded as shown (or something
+  recorded that it does not expect), or a declared figure missing,
   unsettled, unmeasured or not the file it names. `figures` is a directory holding
   the step's figure files, `:recorded` or `:none`, as for `steps_problems/3`.
   Unprefixed; `[]` when it is.
@@ -494,7 +498,8 @@ defmodule AshJourneys.Approval do
 
     problems ++
       bound_problems(step, ir_step) ++
-      tasks_problems(step, ir_step) ++ figures_problems(step, ir_step, figures)
+      tasks_problems(step, ir_step) ++
+      shown_problems(step, ir_step) ++ figures_problems(step, ir_step, figures)
   end
 
   # Every record a `submit … as:` binds is recorded, and nothing else is.
@@ -527,6 +532,26 @@ defmodule AshJourneys.Approval do
         "recorded task #{task} of #{process} #{state} for #{subject}, which it does not expect"
       end)
   end
+
+  # Everything the step's `expect shows:` names is recorded as shown, and
+  # nothing else is.
+  defp shown_problems(step, ir_step) do
+    declared =
+      for %{"type" => "shows", "shows" => shows} <- ir_step["body"], shown <- shows, do: shown
+
+    Enum.map(declared -- step.shown, fn shown ->
+      "expects the page to show #{describe_shown(shown)} but recorded no such check, so it " <>
+        "was not measured"
+    end) ++
+      Enum.map(step.shown -- declared, fn shown ->
+        "recorded that the page showed #{describe_shown(shown)}, which it does not expect"
+      end)
+  end
+
+  defp describe_shown(%{"type" => "section", "section" => id}), do: "section #{id}"
+
+  defp describe_shown(%{"type" => "field", "in" => within, "field" => name}),
+    do: "field #{name} of #{within}"
 
   defp figures_problems(_step, _ir_step, :none), do: []
 
