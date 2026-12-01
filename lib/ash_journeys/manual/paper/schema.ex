@@ -3,9 +3,10 @@ if Code.ensure_loaded?(AshPaper.Schema) do
     @moduledoc """
     What a manual's PDF may state, read from a plain map
     (`AshJourneys.Manual.Paper.payload/3` builds it): a section per journey, with
-    its title as the heading, its goal, its proof line and a table of its steps.
-    A step's `what_to_do` is runs, so each `ui/1` label prints strong. Compiled
-    only when ash_paper is present.
+    its title as the heading, its goal, its proof line, a table of its steps and
+    its steps' figures. A step's `what_to_do` is runs, so each `ui/1` label prints
+    strong. A figure is keyed `"<step number>-<figure name>"`, so the layout prints
+    it after its step's row. Compiled only when ash_paper is present.
 
     The column labels here are placeholders: the payload carries the manual's own
     strings (`AshJourneys.Manual.strings/0`) translated for its locale. The goal
@@ -19,12 +20,13 @@ if Code.ensure_loaded?(AshPaper.Schema) do
 
     paper do
       key :ash_journeys_manual
-      version 1
+      version 2
 
       section :journeys do
         heading [:title]
         field :goal, :text, label: "Goal"
         field :proof, :text, label: "Proof"
+        figures([:figures])
 
         table :steps do
           field :step, :text, label: "Step"

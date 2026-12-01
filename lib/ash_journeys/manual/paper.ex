@@ -9,32 +9,44 @@ if Code.ensure_loaded?(AshPaper.Render) do
       1. its content, `AshJourneys.Manual.content/5`: the journeys as their
          approved runs recorded them, or the whole manual refused;
       2. a payload (`payload/3`) for `AshJourneys.Manual.Paper.Schema`: a section
-         per journey, with its title, goal and proof line, and a table of its
-         steps (number, who, what to do), each `ui/1` label a strong run and the
-         notes after the narration;
-      3. a render with `AshJourneys.Manual.Paper.Layout` and the host's theme;
-      4. the gate (`gate/6`): ash_paper's read-back must be `:passed`, and then
-         each step cell, heading and goal, as the read-back reads them
-         (`AshPaper.Verify.blocks/3`), must equal what the declaration resolves to
-         now (`AshJourneys.L10n.texts/3`, the persona label and the note words,
-         translated afresh), computed without the payload.
+         per journey, with its title, goal and proof line, a table of its steps
+         (number, who, what to do), each `ui/1` label a strong run and the notes
+         after the narration, and each step's figures: the published bytes
+         (`AshJourneys.Export.published_figure/4`, as the site shows them) by
+         their SHA-256, with the step's first `say` as alt text and the raster
+         hash ash_paper reads back (`AshPaper.Raster.hash/1`);
+      3. a render with `AshJourneys.Manual.Paper.Layout`, the host's theme and
+         the figures' bytes (`figures/1`), under `limits/0`;
+      4. the gate (`gate/6`): ash_paper's read-back must be `:passed`, every
+         figure's pixels included, and then each step cell, heading and goal, as
+         the read-back reads them (`AshPaper.Verify.blocks/3`), must equal what
+         the declaration resolves to now (`AshJourneys.L10n.texts/3`, the persona
+         label and the note words, translated afresh), and each step's figures
+         must follow its row as the declaration lists them, computed without the
+         payload.
 
     `generate/4` makes every manual in every locale and writes nothing; any
     refusal refuses all of them. `write!/2` writes the PDFs and
-    `priv/journeys/manuals.lock.json` (`AshJourneys.Manual.Lock`). `check/4`
-    makes them again and compares every PDF and every lock field with what is
-    committed, naming each difference.
+    `priv/journeys/manuals.lock.json` (`AshJourneys.Manual.Lock`), which records
+    each figure's published digest. `check/4` makes them again and compares every
+    PDF and every lock field with what is committed, naming each difference.
+
+    A figure prints at the text width, as approved: never re-cropped or resized.
+    `max_figure_pixels` in `limits/0` bounds the pixels ash_paper decodes for each
+    one, at render and at read-back; a larger figure refuses the manual, naming it.
 
     The theme is the host's: `config :ash_journeys, manual_theme: {module,
     function, args}`, a call that returns an `AshPaper.Theme`.
     """
 
-    alias AshJourneys.{Info, L10n, Lock, Manual}
+    alias AshJourneys.{Info, Json, L10n, Lock, Manual}
     alias AshJourneys.Manual.Lock, as: ManualLock
     alias AshJourneys.Manual.Paper.{Layout, Schema}
     alias AshPaper.{Payload, Render, Theme, Verify}
 
-    @limits [max_pages: 200, timeout_ms: 120_000]
+    # max_figure_pixels: about four times the largest approved figure so far, a
+    # 1280x800 viewport (1,024,000 pixels).
+    @limits [max_pages: 200, timeout_ms: 120_000, max_figure_pixels: 4_000_000]
 
     # A say's labels are found by interpolating each one as a sentinel no text holds.
     @open "\u{E000}"
@@ -272,7 +284,7 @@ if Code.ensure_loaded?(AshPaper.Render) do
 
       with {:ok, content} <- Manual.content(root, declared, manual, locale, opts),
            {:ok, payload} <- payload(content, declared, manual),
-           {:ok, rendered} <- render(payload, theme, name),
+           {:ok, rendered} <- render(payload, figures(content), theme, name),
            :ok <- gate(rendered, payload, theme, declared, manual, opts),
            {:ok, lock} <- Lock.read(root) do
         {:ok,
@@ -280,16 +292,16 @@ if Code.ensure_loaded?(AshPaper.Render) do
            id: manual.id,
            locale: locale,
            bytes: rendered.bytes,
-           entry: entry(manual, locale, rendered, theme, lock)
+           entry: entry(manual, content, rendered, theme, lock)
          }}
       end
     end
 
-    defp entry(manual, locale, rendered, theme, lock) do
+    defp entry(manual, content, rendered, theme, lock) do
       layout = AshPaper.Layout.of(Layout)
 
       %{
-        "file" => ManualLock.file(manual.id, locale),
+        "file" => ManualLock.file(manual.id, content.locale),
         "pdf_sha256" => rendered.digest,
         "document_id" => rendered.document_id,
         "pages" => rendered.page_count,
@@ -307,18 +319,43 @@ if Code.ensure_loaded?(AshPaper.Render) do
         "theme" => %{"key" => theme.key, "version" => theme.version, "hash" => Theme.hash(theme)},
         "pins" => rendered.pins,
         "journeys" =>
-          Map.new(manual.journeys, fn id ->
-            approved = lock.journeys[id][locale]
-            {id, %{"hash" => approved.hash, "manifest_sha256" => approved.manifest_sha256}}
+          Map.new(content.journeys, fn journey ->
+            approved = lock.journeys[journey.id][content.locale]
+
+            {journey.id,
+             %{
+               "hash" => approved.hash,
+               "manifest_sha256" => approved.manifest_sha256,
+               "figures" =>
+                 for step <- journey.steps, figure <- step.figures, into: %{} do
+                   {"#{step.name}.#{figure.name}", Json.sha256(figure.bytes)}
+                 end
+             }}
           end)
       }
     end
 
-    @doc "Renders `payload` with the manual's layout and `theme`."
-    @spec render(Payload.t(), Theme.t(), String.t()) ::
+    @doc """
+    The bytes a manual's content (`AshJourneys.Manual.content/5`) prints as its
+    figures, by their SHA-256: the published bytes, as the payload names them.
+    """
+    @spec figures(Manual.content()) :: %{String.t() => binary()}
+    def figures(content) do
+      for journey <- content.journeys,
+          step <- journey.steps,
+          figure <- step.figures,
+          into: %{},
+          do: {Json.sha256(figure.bytes), figure.bytes}
+    end
+
+    @doc """
+    Renders `payload` with the manual's layout, `theme` and the `figures` it names
+    (`figures/1`), under `limits/0`.
+    """
+    @spec render(Payload.t(), %{String.t() => binary()}, Theme.t(), String.t()) ::
             {:ok, Render.Rendered.t()} | {:error, [String.t()]}
-    def render(payload, theme, name) do
-      case Render.render(Layout, theme, payload, [], @limits) do
+    def render(payload, figures, theme, name) do
+      case Render.render(Layout, theme, payload, [], [figures: figures] ++ @limits) do
         {:ok, rendered} -> {:ok, rendered}
         {:error, reason} -> {:error, ["#{name} did not render: #{inspect(reason)}"]}
       end
@@ -383,14 +420,16 @@ if Code.ensure_loaded?(AshPaper.Render) do
             for %{type: :note, kind: kind, text: text} <- step.narration,
                 do: {Map.fetch!(content.strings, kind), text}
 
-          case Enum.flat_map(says, &problems/1) do
+          figures = Enum.map(step.figures, &figure(&1, n, step))
+
+          case Enum.flat_map(says ++ figures, &problems/1) do
             [] ->
               {:ok,
-               %{
-                 step: Integer.to_string(n),
-                 who: step.persona,
-                 what_to_do: what_to_do(Enum.map(says, &elem(&1, 1)), notes)
-               }}
+               {%{
+                  step: Integer.to_string(n),
+                  who: step.persona,
+                  what_to_do: what_to_do(Enum.map(says, &elem(&1, 1)), notes)
+                }, Enum.map(figures, &elem(&1, 1))}}
 
             problems ->
               {:error,
@@ -403,18 +442,48 @@ if Code.ensure_loaded?(AshPaper.Render) do
 
       case Enum.flat_map(steps, &problems/1) do
         [] ->
+          {rows, figures} = steps |> Enum.map(&elem(&1, 1)) |> Enum.unzip()
+
           {:ok,
            %{
              title: journey.title,
              goal: journey.goal,
              proof: journey.proof_line,
-             steps: Enum.map(steps, &elem(&1, 1))
+             steps: rows,
+             figures: Enum.concat(figures)
            }}
 
         problems ->
           {:error, problems}
       end
     end
+
+    # A step's figure as the payload names it: keyed by the step's number, so the
+    # layout prints it after that row; its published bytes by their SHA-256; the
+    # step's first `say` as its alt text; and its raster hash, which read-back
+    # compares the printed image's pixels with. Its size is bounded before it is
+    # decoded.
+    defp figure(figure, n, step) do
+      max = Keyword.fetch!(@limits, :max_figure_pixels)
+      pixels = figure.width * figure.height
+
+      with true <- pixels <= max || {:error, "has #{pixels} pixels, more than #{max}"},
+           {:ok, raster} <- AshPaper.Raster.hash(figure.bytes) do
+        {:ok,
+         %{
+           key: "#{n}-#{figure.name}",
+           digest: Json.sha256(figure.bytes),
+           raster: raster,
+           alt: Enum.find_value(step.narration, &(&1.type == :say && &1.text))
+         }}
+      else
+        {:error, reason} ->
+          {:error, ["figure #{figure.name} does not print: #{format(reason)}"]}
+      end
+    end
+
+    defp format(reason) when is_binary(reason), do: reason
+    defp format(reason), do: inspect(reason)
 
     # A say's text as runs: its translated template, with each label strong.
     defp say_runs(%{text: text, labels: labels}, msgid, translate) do
@@ -481,7 +550,9 @@ if Code.ensure_loaded?(AshPaper.Render) do
     def gate(rendered, payload, theme, declared, manual, opts) do
       name = "manual #{manual.id} (#{payload.locale})"
 
-      case Verify.read_back(rendered.bytes, rendered.marks, payload, [], theme) do
+      bound = Keyword.take(@limits, [:max_figure_pixels])
+
+      case Verify.read_back(rendered.bytes, rendered.marks, payload, [], theme, bound) do
         %{status: :passed} ->
           case Verify.blocks(rendered.bytes, rendered.marks, theme) do
             {:ok, blocks} ->
@@ -508,9 +579,10 @@ if Code.ensure_loaded?(AshPaper.Render) do
     with what its declaration resolves to now, without the payload: each journey's
     heading (its title) and goal, and each step's number, persona label and "what
     to do" (`what_to_do/2` over `AshJourneys.L10n.texts/3` and the note words), in
-    the order the manual holds them; and that the PDF prints no other journey or
-    step. Each problem names the manual, locale, journey and step. `opts`:
-    `:manifest_opts`.
+    the order the manual holds them; that each step's figures, and no others,
+    follow its row in the order the step declares them; and that the PDF prints no
+    other journey or step. Each problem names the manual, locale, journey and
+    step. `opts`: `:manifest_opts`.
     """
     @spec declaration_problems(
             Verify.blocks(),
@@ -528,7 +600,7 @@ if Code.ensure_loaded?(AshPaper.Render) do
         manual.journeys
         |> Enum.with_index()
         |> Enum.flat_map(fn {id, i} ->
-          journey_problems(blocks.blocks, declared[id], manual, locale, manifest_opts, i)
+          journey_problems(blocks, declared[id], manual, locale, manifest_opts, i)
           |> Enum.map(&"#{name}: #{id}#{&1}")
         end)
 
@@ -542,7 +614,14 @@ if Code.ensure_loaded?(AshPaper.Render) do
 
     defp journey_problems(_blocks, nil, _manual, _locale, _opts, _i), do: [" is not declared"]
 
-    defp journey_problems(blocks, %{module: module, ir: ir} = journey, manual, locale, opts, i) do
+    defp journey_problems(
+           %{blocks: blocks, order: order},
+           %{module: module, ir: ir} = journey,
+           manual,
+           locale,
+           opts,
+           i
+         ) do
       case L10n.texts(journey, locale, opts) do
         {:ok, texts} ->
           translate = translator(module, locale)
@@ -572,11 +651,50 @@ if Code.ensure_loaded?(AshPaper.Render) do
               do: [": the PDF prints a step the declaration does not have"],
               else: []
 
-          Enum.reject(header ++ steps, &is_nil/1) ++ extra
+          Enum.reject(header ++ steps, &is_nil/1) ++ extra ++ placement(order, ir, key)
 
         {:error, problems} ->
           Enum.map(problems, &" does not resolve: #{&1}")
       end
+    end
+
+    # The figures the PDF prints after each step's row (before the next row), in
+    # the order it prints them, against the figures each step declares.
+    defp placement(order, ir, key) do
+      row = "row:#{key}/steps/"
+      figure = "figure:#{key}/"
+
+      {_row, placed} =
+        Enum.reduce(order, {nil, %{}}, fn id, {at, placed} ->
+          cond do
+            String.starts_with?(id, row) ->
+              {String.to_integer(String.replace_prefix(id, row, "")), placed}
+
+            String.starts_with?(id, figure) ->
+              shown = String.replace_prefix(id, figure, "")
+              {at, Map.update(placed, at, [shown], &(&1 ++ [shown]))}
+
+            true ->
+              {at, placed}
+          end
+        end)
+
+      before =
+        if Map.has_key?(placed, nil),
+          do: [": the PDF prints a figure before its first step"],
+          else: []
+
+      steps =
+        for {step, r} <- Enum.with_index(ir["steps"]),
+            declared =
+              for(%{"type" => "figure", "name" => name} <- step["body"], do: "#{r + 1}-#{name}"),
+            shown = Map.get(placed, r, []),
+            shown != declared,
+            do:
+              ", step #{step["name"]}: the figures after its row are #{inspect(shown)}; " <>
+                "the declaration says #{inspect(declared)}"
+
+      before ++ steps
     end
 
     # What each cell of a step's row says by the declaration, resolved now.
