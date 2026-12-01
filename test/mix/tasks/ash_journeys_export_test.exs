@@ -182,4 +182,81 @@ defmodule Mix.Tasks.AshJourneysExportTest do
       end
     end
   end
+
+  describe "gettext.extract with manuals" do
+    setup do
+      Application.put_env(:ash_journeys, :journeys, [
+        AshJourneys.Test.Offboarding,
+        AshJourneys.Test.TeamJourneys
+      ])
+
+      Application.put_env(:ash_journeys, :manuals, [AshJourneys.Test.Manuals])
+      on_exit(fn -> Application.delete_env(:ash_journeys, :manuals) end)
+    end
+
+    test "writes each manual's title, persona labels and fixed strings, with its file" do
+      Mix.Task.rerun("ash_journeys.gettext.extract", [])
+      _ = output()
+      pot = File.read!("priv/gettext/journeys.pot")
+
+      msgids =
+        ["Administering people and teams", "Administrator", "The person leaving"] ++
+          Map.values(AshJourneys.Manual.strings())
+
+      for msgid <- msgids do
+        assert pot =~
+                 ~r/^#: .*test\/support\/manuals\.ex\nmsgid #{Regex.escape(inspect(msgid))}\n/m
+      end
+
+      Mix.Task.rerun("ash_journeys.gettext.extract", ["--check-up-to-date"])
+      assert output() =~ "is up to date"
+
+      for msgid <- msgids do
+        File.write!(
+          "priv/gettext/journeys.pot",
+          String.replace(pot, "msgid #{inspect(msgid)}", ~s(msgid "gone"))
+        )
+
+        assert_raise Mix.Error, ~r/is out of date/, fn ->
+          Mix.Task.rerun("ash_journeys.gettext.extract", ["--check-up-to-date"])
+        end
+      end
+    end
+
+    test "with no manuals configured, the file is what the journeys alone write" do
+      Application.delete_env(:ash_journeys, :manuals)
+      Mix.Task.rerun("ash_journeys.gettext.extract", [])
+      _ = output()
+      {:ok, declared} = AshJourneys.Lock.declared()
+
+      assert File.read!("priv/gettext/journeys.pot") ==
+               AshJourneys.L10n.pot(AshJourneys.L10n.messages(declared))
+    end
+
+    test "--check-translated covers the manuals" do
+      Mix.Task.rerun("ash_journeys.gettext.extract", ["--check-translated"])
+      assert output() =~ "Every journey text has a translation in every declared locale."
+
+      Application.put_env(:ash_journeys, :manuals, [
+        AshJourneys.Test.Manuals,
+        AshJourneys.Test.UntranslatedManual
+      ])
+
+      error =
+        assert_raise Mix.Error, fn ->
+          Mix.Task.rerun("ash_journeys.gettext.extract", ["--check-translated"])
+        end
+
+      assert error.message =~ ~s(manual teams/fr: "A guide nobody translated")
+      refute error.message =~ "administrators"
+    end
+
+    test "a configured module that declares no manuals stops the task" do
+      Application.put_env(:ash_journeys, :manuals, [String])
+
+      assert_raise Mix.Error, ~r/String does not use AshJourneys.Manual/, fn ->
+        Mix.Task.rerun("ash_journeys.gettext.extract", [])
+      end
+    end
+  end
 end

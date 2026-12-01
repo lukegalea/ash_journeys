@@ -32,6 +32,6 @@ jobs:
       - run: npm ci --prefix test/cucumber_js
       - run: mix deps.get
       - run: mix format --check-formatted
-      - run: mix spark.formatter --extensions AshJourneys.Dsl --check
+      - run: mix spark.formatter --extensions AshJourneys.Dsl,AshJourneys.Manual.Dsl --check
       - run: mix compile --warnings-as-errors
       - run: mix test

@@ -259,7 +259,7 @@ journey's locale.
 
 | Task | What it does |
 |---|---|
-| `mix ash_journeys.gettext.extract` | Writes every msgid the journeys say to `priv/gettext/journeys.pot`. With `--check-up-to-date` it writes nothing and fails when the file differs from what extraction would write. With `--check-translated` it writes nothing and fails when a locale a journey declares (other than Gettext's default locale, the one the msgids are written in) has no translation for a msgid the journey says. |
+| `mix ash_journeys.gettext.extract` | Writes every msgid the journeys and manuals say to `priv/gettext/journeys.pot`. With `--check-up-to-date` it writes nothing and fails when the file differs from what extraction would write. With `--check-translated` it writes nothing and fails when a locale a journey or manual declares (other than Gettext's default locale, the one the msgids are written in) has no translation for a msgid it says. |
 | `mix ash_journeys.export` | Writes `docs/journeys/<locale>/<journey>.md` for each journey in each locale it declares, with its figures as `docs/journeys/figures/<digest>.png`. `--out`, and `--figures` with `--figures-ref`, say where. |
 
 `export` reads only `priv/journeys/`: the lock and the approved runs, never a run in
@@ -271,6 +271,58 @@ before any page says it. Pages name each figure by the digest the lock records. 
 masked regions magenta (`AshJourneys.Export.capture_mask_color/0`); published
 figures show them in a neutral grey, and a figure with no masked pixel is the
 approved file byte for byte.
+
+## Manuals
+
+A manual holds proven journeys in a chosen order under one title, as a book for
+one audience. It is a projection like the pages: it says only what approved runs
+prove.
+
+```elixir
+defmodule MyApp.Manuals do
+  use AshJourneys.Manual
+
+  manual :administrators do
+    title "Administering people and teams"
+    journeys [:revoke_a_leavers_access, :create_and_rename_a_team]
+    locales [:en, :fr]
+    persona :admin, "Administrator"
+    persona :leaver, "The person leaving"
+  end
+end
+```
+
+```elixir
+config :ash_journeys,
+  journeys: [MyApp.Journeys.Offboarding, MyApp.Journeys.Teams],
+  manuals: [MyApp.Manuals]
+```
+
+A journey names a persona (`persona :leaver, :member`) but never says how a
+reader calls it, so the manual labels each persona its journeys name. When the
+module compiles, the verifier checks that every journey it holds is declared by a
+module in `config :ash_journeys, journeys: [...]`, that each declares every
+locale the manual is made in, that every persona has exactly one label and every
+label names a persona, and that the journeys share one Gettext backend.
+
+The title, the persona labels and the manual's fixed strings
+(`AshJourneys.Manual.strings/0`: the step table's column headers, a word for each
+kind of note, and the proof line) are msgids in the `journeys` domain;
+`mix ash_journeys.gettext.extract` collects them with the journeys' own.
+
+`AshJourneys.Manual.content(root, declared, manual, locale)` is a manual in one
+locale as plain data: its title and strings, then each journey as
+`AshJourneys.Index.guide/5` gives it, with each step's persona label, a proof
+line, and each figure's published bytes and raster hash
+(`AshJourneys.Export.published_figure/4`, the bytes the pages publish). A
+journey's text is what its approved run recorded. When any journey it holds is
+unapproved, unrecorded, stale, altered or drifted in that locale, or a manual
+string has no translation there, it refuses the whole manual with every reason.
+There is no partial manual.
+
+A manual has its own content hash (`hash/1`) over its declaration and the fixed
+strings. The journeys keep theirs: declaring a manual changes no journey's hash
+and no lock entry. This package does not render manuals.
 
 ## In-app help and agent answers
 

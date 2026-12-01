@@ -125,27 +125,45 @@ defmodule AshJourneys.Export do
   end
 
   defp published_figures(root, id, locale, entry) do
-    dir = Lock.approved_dir(root, locale, id)
-
     collect(Enum.sort(entry.figures), fn {key, figure} ->
-      bytes = File.read!(Path.join(dir, figure.file))
-
-      case Raster.decode(bytes) do
-        {:ok, raster} ->
-          {:ok, %{file: figure_file(figure), bytes: neutral(bytes, raster)}}
-
-        {:error, reason} ->
-          {:error, ["#{id} (#{locale}): figure #{key} does not decode: #{reason}"]}
+      case published_figure(root, id, locale, figure) do
+        {:ok, published} -> {:ok, Map.take(published, [:file, :bytes])}
+        {:error, reason} -> {:error, ["#{id} (#{locale}): figure #{key} #{reason}"]}
       end
     end)
   end
 
-  defp figure_file(%{file_sha256: digest}), do: digest <> ".png"
+  @doc """
+  An approved figure as it is published (see "Figures" above): the file name
+  pages use (`<file_sha256>.png`, the approved file's digest), the published
+  bytes, and their raster hash (`AshJourneys.Raster.hash/1`). `figure` is the
+  lock's entry (`t:AshJourneys.Lock.figure/0`) for it in the approved run of
+  `journey` in `locale` under `root`. Pages and manuals (`AshJourneys.Manual`)
+  publish the same bytes through this function.
+  """
+  @spec published_figure(Path.t(), String.t(), String.t(), Lock.figure()) ::
+          {:ok, %{file: String.t(), bytes: binary(), raster_sha256: String.t()}}
+          | {:error, String.t()}
+  def published_figure(root, journey, locale, figure) do
+    bytes = File.read!(Path.join(Lock.approved_dir(root, locale, journey), figure.file))
 
-  defp neutral(bytes, raster) do
-    painted = Raster.recolor(raster, @capture_mask, @neutral)
-    if painted == raster, do: bytes, else: Raster.encode(painted)
+    case Raster.decode(bytes) do
+      {:ok, raster} ->
+        painted = Raster.recolor(raster, @capture_mask, @neutral)
+
+        {:ok,
+         %{
+           file: figure_file(figure),
+           bytes: if(painted == raster, do: bytes, else: Raster.encode(painted)),
+           raster_sha256: Raster.hash(painted)
+         }}
+
+      {:error, reason} ->
+        {:error, "does not decode: #{reason}"}
+    end
   end
+
+  defp figure_file(%{file_sha256: digest}), do: digest <> ".png"
 
   defp markdown(%{module: module, ir: ir, hash: hash}, locale, entry, opts) do
     backend = Info.gettext(module)

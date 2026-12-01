@@ -89,7 +89,13 @@ defmodule AshJourneys.L10n do
         do: {id, locale, msgid}
   end
 
-  defp translated?(backend, locale, msgid) do
+  @doc """
+  Whether the Gettext `backend` has a translation of `msgid` in the `journeys`
+  domain for the Gettext locale `locale`, rather than falling back to the msgid
+  itself. An empty `msgstr` is no translation.
+  """
+  @spec translated?(module(), String.t(), String.t()) :: boolean()
+  def translated?(backend, locale, msgid) do
     bindings =
       for [_, name] <- Regex.scan(~r/%\{(\w+)\}/, msgid), into: %{} do
         {String.to_existing_atom(name), ""}
