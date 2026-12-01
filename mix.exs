@@ -38,7 +38,7 @@ defmodule AshJourneys.MixProject do
       {:ash_state_machine, "~> 0.2", optional: true},
       {:ash_paper,
        github: "lukegalea/ash_paper",
-       ref: "dd2b7cdda9e66880704b2d151ac8a964bec2a893",
+       ref: "aceece6fbad97ef1e24593efd763b8696e71ee59",
        optional: true},
       {:ex_doc, "~> 0.38", only: :dev, runtime: false},
       {:jsv, "~> 0.26", only: :test, runtime: false},
