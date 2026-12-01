@@ -16,6 +16,15 @@ defmodule Mix.AshJourneys do
     end
   end
 
+  @doc "Reads `config :ash_journeys, manuals: [...]` (after `declared!/0`). Starts nothing."
+  @spec manuals!() :: %{String.t() => AshJourneys.Manual.t()}
+  def manuals! do
+    case AshJourneys.Manual.declared() do
+      {:ok, manuals} -> manuals
+      {:error, problems} -> Mix.raise(Enum.join(problems, "\n"))
+    end
+  end
+
   @doc "Raises with every problem, one per line, under `heading`."
   @spec refuse!(String.t(), [String.t()]) :: no_return()
   def refuse!(heading, problems),

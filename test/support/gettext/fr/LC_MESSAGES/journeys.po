@@ -44,3 +44,33 @@ msgstr "Trouvez-la dans %{section} et choisissez %{open}."
 
 msgid "Change %{name} and save."
 msgstr "Modifiez %{name} et enregistrez."
+
+msgid "Administering people and teams"
+msgstr "Administrer les personnes et les équipes"
+
+msgid "Administrator"
+msgstr "Administrateur"
+
+msgid "The person leaving"
+msgstr "La personne qui part"
+
+msgid "Step"
+msgstr "Étape"
+
+msgid "Who"
+msgstr "Qui"
+
+msgid "What to do"
+msgstr "Que faire"
+
+msgid "Note"
+msgstr "Remarque"
+
+msgid "Tip"
+msgstr "Astuce"
+
+msgid "Warning"
+msgstr "Attention"
+
+msgid "Every step passed on its first attempt in run %{run}, at commit %{commit}."
+msgstr "Chaque étape a réussi du premier coup dans l'exécution %{run}, au commit %{commit}."
