@@ -76,7 +76,7 @@ defmodule Mix.Tasks.AshJourneysManualTest do
     Mix.Task.rerun("ash_journeys.manual", [])
     message = output()
     assert message =~ "ash_journeys.manual: 2 PDF(s) written"
-    assert message =~ "priv/journeys/manuals/leavers/en.pdf: 1 page(s), sha256 "
+    assert message =~ "priv/journeys/manuals/leavers/en.pdf: 2 page(s), sha256 "
     assert File.exists?(ManualLock.pdf_path(root, "leavers", "fr"))
 
     Mix.Task.rerun("ash_journeys.manual", ["--check"])

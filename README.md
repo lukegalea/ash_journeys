@@ -349,16 +349,30 @@ task says it needs ash_paper and exits non-zero.
 The PDF has the manual's title, a contents list (each journey's title and page,
 also as PDF bookmarks), and a section per journey: its title, its goal, a table of
 its steps (number, who, what to do, with each `ui/1` label in bold and the notes
-after the narration) and the line naming the run that proves it. Before anything is
-written, each PDF must pass two checks:
+after the narration) with each step's figures in a full-width row under it, and the
+line naming the run that proves it. A figure is the approved figure as the site
+publishes it (`AshJourneys.Export.published_figure/4`: masked regions painted
+neutral), at the text width, never re-cropped or resized, with the step's first
+`say` as its alt text. Before anything is written, each PDF must pass two checks:
 
 1. ash_paper reads it back against the payload it rendered, and every block must
-   pass, never `:failed` or `:unmeasured`;
+   pass, never `:failed` or `:unmeasured`. Each figure is checked by its pixels:
+   exactly one image is printed between its marks, and its decoded pixels hash to
+   the published figure's (`AshPaper.Raster.hash/1`);
 2. each step cell, heading and goal, as the read-back reads it, must equal what the
    declaration resolves to now (`AshJourneys.L10n.texts/3`, the persona label and
-   the notes' words, translated afresh), computed without the payload. A step
-   printed in the wrong row, under the wrong persona or with other words fails,
-   naming the manual, locale, journey and step.
+   the notes' words, translated afresh), and each step's figures, and no others,
+   must follow its row in the order the step declares them, computed without the
+   payload. A step printed in the wrong row, under the wrong persona or with other
+   words, or a figure under the wrong step, fails, naming the manual, locale,
+   journey and step.
+
+A figure is decoded twice, at render and at read-back, and never past
+`max_figure_pixels` (`AshJourneys.Manual.Paper.limits/0`): 4,000,000 pixels, about
+four times the largest approved figure so far (a 1280×800 viewport, 1,024,000
+pixels). A larger figure refuses the manual, naming the journey, step and figure.
+ash_paper prints 8-bit RGB or RGBA PNGs that are not interlaced, which is what a
+browser writes for a screenshot.
 
 When any manual or locale fails either check, or a journey it holds is not proven,
 nothing is written.
@@ -367,12 +381,15 @@ A manual is derived, never approved: the journeys' approvals are the only human
 sign-off. The task writes `priv/journeys/manuals.lock.json` (`AshJourneys.Manual.Lock`),
 which records, per manual and locale, the PDF's SHA-256, its document id and page
 count, the manual's hash, the layout, schema and theme hashes, ash_paper's pins
-(Typst, the fonts and the kernel files), and each journey's declaration hash and
-approved `manifest_sha256`. `mix ash_journeys.manual --check` makes every manual
-again and fails, naming each difference, when a PDF's bytes or any lock field is
-not what it makes now: after a journey is approved again, or the manual, the
-theme, the layout, the schema or ash_paper's pins change, or when a PDF or the
-lock was edited by hand. After `mix ash_journeys.approve`, the task lists the
+(Typst, the fonts and the kernel files), and each journey's declaration hash,
+approved `manifest_sha256` and the SHA-256 of each figure's published bytes.
+`mix ash_journeys.manual --check` makes every manual again and fails, naming each
+difference, when a PDF's bytes or any lock field is not what it makes now: after a
+journey is approved again, or the manual, the theme, the layout, the schema or
+ash_paper's pins change, when a figure's published bytes are not the ones the lock
+records (naming the journey, step and figure), or when a PDF or the lock was
+edited by hand. An approved figure file changed on disk is refused before anything
+renders, as the journey being altered (`AshJourneys.Lock.verify/6`). After `mix ash_journeys.approve`, the task lists the
 manuals the approval made stale; it does not render them.
 
 The layout and schema are ash_paper's to lock as well: add them to the host's

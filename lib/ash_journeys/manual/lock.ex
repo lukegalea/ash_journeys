@@ -17,12 +17,15 @@ defmodule AshJourneys.Manual.Lock do
               "file": "manuals/administrators/en.pdf",
               "pdf_sha256": "…", "document_id": "…", "pages": 3,
               "manual_hash": "<AshJourneys.Manual.hash/1>",
-              "layout": {"key": "ash_journeys_manual", "version": 1, "hash": "…"},
-              "schema": {"key": "ash_journeys_manual", "version": 1, "hash": "…"},
+              "layout": {"key": "ash_journeys_manual", "version": 2, "hash": "…"},
+              "schema": {"key": "ash_journeys_manual", "version": 2, "hash": "…"},
               "theme": {"key": "…", "version": 1, "hash": "…"},
               "pins": {"typst": "…", "fonts": "…", "paper_lib": "…", …},
               "journeys": {
-                "revoke_a_leavers_access": {"hash": "<IR hash>", "manifest_sha256": "…"}
+                "revoke_a_leavers_access": {
+                  "hash": "<IR hash>", "manifest_sha256": "…",
+                  "figures": {"find_the_person.people": "<SHA-256 of the published bytes>"}
+                }
               }
             }
           }
@@ -31,7 +34,9 @@ defmodule AshJourneys.Manual.Lock do
 
   `journeys` holds, for each journey the manual holds, the declaration hash and
   the approved manifest's `manifest_sha256` that `priv/journeys/journeys.lock.json`
-  named when the PDF was made. `stale/3` compares them with the journeys' lock, so
+  named when the PDF was made, and the SHA-256 of each figure's published bytes
+  (`AshJourneys.Export.published_figure/4`) as the PDF prints it, by
+  `"<step>.<figure>"`. `stale/3` compares the first two with the journeys' lock, so
   `mix ash_journeys.approve` can say which manuals an approval made stale without
   rendering anything.
 
