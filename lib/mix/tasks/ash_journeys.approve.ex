@@ -32,6 +32,11 @@ defmodule Mix.Tasks.AshJourneys.Approve do
   figure's raster the same within the lock's tolerance, is kept as it is.
 
   Review the changes first with `mix ash_journeys.impact <run-id>`.
+
+  When `config :ash_journeys, manuals: [...]` names manuals, it then lists each
+  manual and locale whose PDF the approval made stale
+  (`AshJourneys.Manual.Lock.stale/3`): it does not render them. Run
+  `mix ash_journeys.manual` to make them again.
   """
 
   use Mix.Task
@@ -63,9 +68,42 @@ defmodule Mix.Tasks.AshJourneys.Approve do
     case Approval.approve(File.cwd!(), run_id, declared, ci: &CiJob.fetch(&1, &2, job)) do
       {:ok, report} ->
         Mix.shell().info(format(report))
+        stale_manuals(File.cwd!())
 
       {:error, problems} ->
         Mix.AshJourneys.refuse!("ash_journeys.approve: run #{run_id} is not approvable", problems)
+    end
+  end
+
+  defp stale_manuals(root) do
+    manuals = Mix.AshJourneys.manuals!()
+
+    with true <- manuals != %{},
+         {:ok, lock} <- AshJourneys.Lock.read(root),
+         {:ok, made} <- AshJourneys.Manual.Lock.read(root),
+         [_ | _] = stale <- AshJourneys.Manual.Lock.stale(made, manuals, lock) do
+      lines =
+        for {id, locale, reasons} <- stale,
+            do: "  manual #{id} (#{locale}): #{Enum.join(reasons, "; ")}"
+
+      Mix.shell().info(
+        Enum.join(
+          ["ash_journeys.approve: these manuals are now stale; run mix ash_journeys.manual"] ++
+            lines,
+          "\n"
+        )
+      )
+    else
+      {:error, problems} ->
+        Mix.shell().info(
+          Enum.join(
+            ["ash_journeys.approve: the manuals could not be compared" | problems],
+            "\n  "
+          )
+        )
+
+      _none ->
+        :ok
     end
   end
 
