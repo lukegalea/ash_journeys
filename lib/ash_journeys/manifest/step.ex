@@ -23,6 +23,12 @@ defmodule AshJourneys.Manifest.Step do
       `:completed`), the binding whose process instance it is in, and that
       instance's id as the host gave it. Recorded only when the step expects a
       task, for the same reason as `bound`.
+    * `shown`: what each `expect shows:` of the step found on the page, in the
+      IR's form (`%{"type" => "section", "section" => id}` and `%{"type" =>
+      "field", "in" => form_or_section, "field" => name}`). A runner records an
+      entry only once it has checked the page shows it, so a step that expects
+      something shown and records nothing for it was not measured. Recorded only
+      when the step expects something shown, for the same reason as `bound`.
   """
 
   defstruct [
@@ -37,7 +43,8 @@ defmodule AshJourneys.Manifest.Step do
     span_ids: [],
     figures: [],
     bound: %{},
-    tasks: []
+    tasks: [],
+    shown: []
   ]
 
   @type status :: :passed | :failed | :errored | :skipped
@@ -51,6 +58,9 @@ defmodule AshJourneys.Manifest.Step do
           instance: String.t()
         }
 
+  @typedoc "Something a step found the page showing, as the IR names it."
+  @type shown :: %{String.t() => String.t()}
+
   @type t :: %__MODULE__{
           name: String.t(),
           actor: String.t(),
@@ -63,7 +73,8 @@ defmodule AshJourneys.Manifest.Step do
           figures: [AshJourneys.Manifest.Figure.t()],
           error: String.t() | nil,
           bound: %{String.t() => String.t()},
-          tasks: [task()]
+          tasks: [task()],
+          shown: [shown()]
         }
 
   @doc "The step statuses a manifest may record."

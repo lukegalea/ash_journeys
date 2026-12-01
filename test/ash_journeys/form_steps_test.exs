@@ -165,6 +165,80 @@ defmodule AshJourneys.FormStepsTest do
 
       assert "#{@journey}/fr: step find recorded a record for other, which it does not bind" in problems
     end
+
+    test "records what each `expect shows:` found, and reads it back", %{
+      root: root,
+      declared: declared
+    } do
+      dir = write_run!(root, declared)
+      {:ok, manifest} = Manifest.read(Path.join([dir, @journey, "en", Manifest.file_name()]))
+
+      assert Enum.map(manifest.steps, & &1.shown) == [
+               [],
+               [
+                 %{"type" => "section", "section" => "all"},
+                 %{"type" => "field", "in" => "all", "field" => "name"}
+               ],
+               [%{"type" => "field", "in" => "form.update", "field" => "name"}]
+             ]
+
+      # A step that expects nothing shown writes no `shown`, as manifests did
+      # before it.
+      refute Map.has_key?(hd(Manifest.to_json(manifest)["steps"]), "shown")
+    end
+
+    test "a shown entry that is not a section or a field is a problem", %{
+      root: root,
+      declared: declared
+    } do
+      dir = write_run!(root, declared)
+      path = Path.join([dir, @journey, "en", Manifest.file_name()])
+      json = path |> File.read!() |> Jason.decode!()
+
+      json =
+        put_in(json, ["steps", Access.at(1), "shown"], [%{"type" => "row", "row" => "x"}])
+
+      assert {:error, [problem]} = Manifest.from_json(json)
+      assert problem =~ "manifest.steps[1].shown[0]"
+    end
+
+    test "is approved only when it recorded what each `expect shows:` found", %{
+      root: root,
+      declared: declared
+    } do
+      # A runner that does not check `shows:` records nothing for it: its pass
+      # measured nothing about what the page showed.
+      write_run!(
+        root,
+        declared,
+        "ci-1",
+        &Runs.step(&1, "find", fn step -> %{step | shown: []} end)
+      )
+
+      assert {:error, problems} =
+               Approval.approve(root, "ci-1", declared, manifest_opts: @admin, ci: Runs.ci())
+
+      assert ("#{@journey}/en: step find expects the page to show section all but recorded " <>
+                "no such check, so it was not measured") in problems
+
+      assert ("#{@journey}/en: step find expects the page to show field name of all but " <>
+                "recorded no such check, so it was not measured") in problems
+
+      write_run!(
+        root,
+        declared,
+        "ci-2",
+        &Runs.step(&1, "create", fn step ->
+          %{step | shown: [%{"type" => "section", "section" => "all"}]}
+        end)
+      )
+
+      assert {:error, problems} =
+               Approval.approve(root, "ci-2", declared, manifest_opts: @admin, ci: Runs.ci())
+
+      assert ("#{@journey}/fr: step create recorded that the page showed section all, " <>
+                "which it does not expect") in problems
+    end
   end
 
   describe "the exports" do
@@ -254,6 +328,35 @@ defmodule AshJourneys.FormStepsTest do
                  Enum.reject(steps, &(&1.status == "PASSED"))
 
         assert message =~ "submits a form as team but recorded no record for it"
+      end
+    end
+
+    test "a step whose `expect shows:` was not checked is not a pass in the messages", %{
+      root: root,
+      declared: declared
+    } do
+      dir =
+        write_run!(
+          root,
+          declared,
+          "ci-1",
+          &Runs.step(&1, "find", fn s -> %{s | shown: []} end)
+        )
+
+      {:ok, candidates} = Messages.candidates(dir)
+
+      {:ok, summary} =
+        candidates |> Messages.build(declared) |> Messages.encode() |> Messages.summary()
+
+      refute summary.run_success
+
+      for %{steps: steps, check: check} <- summary.cases do
+        assert check == "FAILED"
+
+        assert [%{status: "UNKNOWN", message: message}] =
+                 Enum.reject(steps, &(&1.status == "PASSED"))
+
+        assert message =~ "expects the page to show section all but recorded no such check"
       end
     end
   end

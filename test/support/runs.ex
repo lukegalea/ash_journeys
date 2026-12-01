@@ -245,7 +245,9 @@ defmodule AshJourneys.Test.Runs do
                 subject: task["subject"],
                 instance: "inst-#{task["subject"]}"
               }
-            )
+            ),
+          shown:
+            for(%{"type" => "shows", "shows" => shows} <- step["body"], shown <- shows, do: shown)
         }
       end)
 

@@ -168,7 +168,11 @@ translated title, goal, outcome and narration, and each `ui/1` label. For each
 step it records the
 status, the persona it ran as, its attempts, its span cursor window, its
 correlation id and span ids, and each figure's file hash, raster hash, settled
-state and highlight box.
+state and highlight box. Where the step declares them, it also records the record
+each `submit … as:` bound (`bound`), each process task it found (`tasks`), and each
+section and field it checked the page shows (`shown`). Approval refuses a step that
+declares one of these and did not record it, so a runner that skips a check cannot
+pass the step.
 
 Name the modules that declare journeys:
 
