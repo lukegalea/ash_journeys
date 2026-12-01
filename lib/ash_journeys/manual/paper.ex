@@ -1,6 +1,7 @@
-# Compiled only with an ash_paper that has figures (AshPaper.Raster), the newest kernel this
-# uses: an older one, kept by a project with `override: true`, skips it rather than failing.
 if Code.ensure_loaded?(AshPaper.Raster) do
+  # Compiled only with an ash_paper that has figures (AshPaper.Raster), the newest kernel the
+  # adapter uses: under an older one, kept with `override: true`, the adapter is skipped (as are
+  # its Schema and Layout) rather than failing to compile.
   defmodule AshJourneys.Manual.Paper do
     @moduledoc """
     A manual as a PDF, rendered by ash_paper. Compiled only when ash_paper is
