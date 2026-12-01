@@ -48,6 +48,8 @@ defmodule AshJourneys.Index do
       opens a row of or searches;
     * `row_actions`: each row action with its table, and the Ash resource and
       action it runs, from the surface's A2UI manifest;
+    * `forms`: each form a step submits, with the Ash resource and action it
+      runs, from the surface's A2UI manifest;
     * `transitions`: each state-machine edge (`AshStateMachine`) a row action or a
       submitted form may take, as the resource, the Ash action and the states it
       leaves and enters, one entry per pair. It is what the action declares; which
@@ -71,6 +73,9 @@ defmodule AshJourneys.Index do
               resource: module(),
               action: atom()
             }
+          ],
+          forms: [
+            %{surface: String.t(), id: String.t(), resource: module(), action: atom()}
           ],
           transitions: [Transitions.edge()],
           tasks: [
@@ -152,7 +157,8 @@ defmodule AshJourneys.Index do
     case action_problems ++ form_problems do
       [] ->
         row_actions = row_actions |> Enum.map(&elem(&1, 1)) |> Enum.sort()
-        runs = row_actions ++ Enum.map(forms, &elem(&1, 1))
+        forms = forms |> Enum.map(&elem(&1, 1)) |> Enum.sort()
+        runs = row_actions ++ forms
         %{opens: opens, lands_on: lands_on, acts_on: acts_on} = surface_refs(ir)
 
         named =
@@ -174,6 +180,7 @@ defmodule AshJourneys.Index do
            surfaces: Enum.sort(Enum.uniq(opens ++ lands_on ++ acts_on)),
            tables: Enum.sort(Enum.uniq(framed ++ tables ++ named)),
            row_actions: row_actions,
+           forms: forms,
            transitions:
              runs
              |> Enum.flat_map(&Transitions.edges(&1.resource, &1.action))
@@ -212,7 +219,7 @@ defmodule AshJourneys.Index do
     with {:ok, surface_id} <- surface_id(surface),
          {:ok, manifest} <- SurfaceLookup.declared(registry, surface_id),
          {:ok, form} <- SurfaceLookup.form(manifest, id, surface_id) do
-      {:ok, %{resource: form.resource, action: form.ash_action}}
+      {:ok, %{surface: surface, id: id, resource: form.resource, action: form.ash_action}}
     else
       {:error, problem} -> {:error, ["form #{id}: #{problem}"]}
     end

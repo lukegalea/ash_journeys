@@ -380,6 +380,24 @@ defmodule AshJourneys.FormStepsTest do
     assert {:ok, refs} = Index.references(declared[@journey])
     assert refs.acts_on == ["teams"]
     assert refs.tables == [%{surface: "teams", table: "teams"}]
+
+    # Each form the journey submits, with the Ash action it runs: what a change to
+    # that action, or to its resource's policies, touches.
+    assert refs.forms == [
+             %{
+               surface: "teams",
+               id: "form.create",
+               resource: AshJourneys.Test.Team,
+               action: :create
+             },
+             %{
+               surface: "teams",
+               id: "form.update",
+               resource: AshJourneys.Test.Team,
+               action: :update
+             }
+           ]
+
     assert Index.for_surface(declared, :teams) == [@journey]
   end
 
