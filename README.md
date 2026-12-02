@@ -247,6 +247,44 @@ same declaration on the same build, with every figure unchanged in that sense,
 `approve` keeps it as it is, so re-shooting an unchanged journey changes no committed
 file.
 
+## Operated runs
+
+An `:operated` run walks a journey against a deployment we operate, as it runs,
+instead of a seeded world. The deployment, not the runner, decides whether it
+counts: a runner against a live deployment cannot read that deployment's spans, and
+nothing it reports changes a verdict.
+
+The runner records the manifest and no figures (`AshJourneys.Manifest` refuses an
+`:operated` manifest with figures). The correlation ids and span ids it records are
+diagnosis. Its `started_at` and `finished_at` are informational on any run.
+
+The host proves the run from what the deployment recorded itself, and then judges
+it with `AshJourneys.Approval.steps_problems/4`:
+
+```elixir
+manifest = %{manifest | started_at: began_at, finished_at: finished_at}
+
+Approval.steps_problems(manifest, ir, :none,
+  proof: [{"find_the_person", "corr-a"}, {"deactivate", "corr-b"}]
+)
+```
+
+What the host must prove, and what the check refuses without it:
+
+- the run's clock: `started_at` and `finished_at` from the deployment's own clock,
+  with the run finishing after it starts;
+- each step that expects a trace: a proof entry `{step, correlation_id}` naming the
+  correlation id the deployment found for it, for example from the audit rows the
+  step's persona wrote in the run's tenant between start and finish, for the action
+  and record the step names. A traced step with no proof entry is not measured;
+- the proof names only steps the run recorded, each once, in the order the run
+  recorded them, and no two steps share a correlation id.
+
+Every other step check holds as for any run: each declared step recorded in order,
+as its persona, passed on its first attempt, with its cursor window. A proof is
+taken only for an `:operated` run. Finding the audit rows, and deciding what a
+passing operated run is evidence of, are the host's.
+
 ## Documentation pages and translation
 
 Journeys' titles and narration are gettext msgids in a `journeys` domain, and the

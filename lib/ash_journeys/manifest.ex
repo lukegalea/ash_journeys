@@ -26,6 +26,13 @@ defmodule AshJourneys.Manifest do
       projection shows a journey's text only while it still resolves to these.
     * `status`: `:passed`, `:failed` or `:errored`.
     * `steps`: one `AshJourneys.Manifest.Step` per declared step, in order.
+    * `started_at`, `finished_at`: when the run began and finished, as UTC
+      `DateTime`s, or `nil`. Optional, and written only when set, so a manifest
+      without them reads and writes as it did before they existed. On a run in a
+      seeded world they are the runner's clock, and informational. An `:operated`
+      run is dated by the deployment it ran against: the host sets them from its
+      own clock before it judges the run (`AshJourneys.Approval.steps_problems/4`),
+      which refuses an operated run without them.
 
   ## Reading
 
@@ -54,6 +61,8 @@ defmodule AshJourneys.Manifest do
     :environment,
     :browser,
     :status,
+    :started_at,
+    :finished_at,
     format: @format,
     framing: %{},
     retries: 0,
@@ -79,7 +88,9 @@ defmodule AshJourneys.Manifest do
           retries: non_neg_integer(),
           texts: %{String.t() => String.t()},
           status: status(),
-          steps: [Step.t()]
+          steps: [Step.t()],
+          started_at: DateTime.t() | nil,
+          finished_at: DateTime.t() | nil
         }
 
   @doc "The manifest format version, bumped on any change to its shape."
@@ -113,7 +124,12 @@ defmodule AshJourneys.Manifest do
       "status" => string(manifest.status),
       "steps" => Enum.map(manifest.steps, &step_json/1)
     }
+    |> put_time("started_at", manifest.started_at)
+    |> put_time("finished_at", manifest.finished_at)
   end
+
+  defp put_time(json, _key, nil), do: json
+  defp put_time(json, key, %DateTime{} = time), do: Map.put(json, key, DateTime.to_iso8601(time))
 
   defp step_json(%Step{} = step) do
     step
@@ -193,7 +209,7 @@ defmodule AshJourneys.Manifest do
   end
 
   @known ~w(format run_id commit journey version declaration_hash locale environment browser
-            framing retries texts status steps)
+            framing retries texts status steps started_at finished_at)
 
   @doc "Checks JSON data and builds the manifest it describes."
   @spec from_json(term()) :: {:ok, t()} | {:error, [String.t()]}
@@ -223,14 +239,18 @@ defmodule AshJourneys.Manifest do
       retries: Json.field(map, "retries", path, Json.integer(0)),
       texts: Json.field(map, "texts", path, Json.object(&texts/2)),
       status: Json.field(map, "status", path, Json.enum(@statuses)),
-      steps: Json.field(map, "steps", path, Json.list(Json.object(&step/2)))
+      steps: Json.field(map, "steps", path, Json.list(Json.object(&step/2))),
+      started_at: optional(map, "started_at", nil, &time/2, path),
+      finished_at: optional(map, "finished_at", nil, &time/2, path)
     ]
 
     problems =
       Json.unknown_keys(map, @known, path) ++ Enum.flat_map(reads, fn {_, {_, p}} -> p end)
 
     manifest = struct(__MODULE__, Enum.map(reads, fn {key, {value, _}} -> {key, value} end))
-    problems = problems ++ figures_outside_a_seeded_world(manifest)
+
+    problems =
+      problems ++ figures_outside_a_seeded_world(manifest) ++ clock_problems(map, manifest)
 
     if problems == [], do: {:ok, manifest}, else: {:error, problems}
   end
@@ -243,6 +263,46 @@ defmodule AshJourneys.Manifest do
   end
 
   defp figures_outside_a_seeded_world(_manifest), do: []
+
+  # The clock is written whole or not at all, and a run finishes after it starts.
+  defp clock_problems(map, manifest) do
+    case {Map.has_key?(map, "started_at"), Map.has_key?(map, "finished_at"), manifest} do
+      {true, false, _} ->
+        ["manifest.finished_at: missing; a run records when it finished with when it started"]
+
+      {false, true, _} ->
+        ["manifest.started_at: missing; a run records when it started with when it finished"]
+
+      {_, _, %{started_at: %DateTime{} = started, finished_at: %DateTime{} = finished}} ->
+        if DateTime.compare(finished, started) == :lt,
+          do: [
+            "manifest.finished_at: #{DateTime.to_iso8601(finished)} is before started_at " <>
+              DateTime.to_iso8601(started)
+          ],
+          else: []
+
+      _other ->
+        []
+    end
+  end
+
+  # An ISO 8601 date and time with its offset, read as UTC.
+  defp time(value, path) when is_binary(value) do
+    case DateTime.from_iso8601(value) do
+      {:ok, time, _offset} ->
+        {time, []}
+
+      {:error, reason} ->
+        {nil,
+         [
+           "#{path}: expected an ISO 8601 date and time with an offset, got #{inspect(value)} (#{reason})"
+         ]}
+    end
+  end
+
+  defp time(value, path),
+    do:
+      {nil, ["#{path}: expected an ISO 8601 date and time with an offset, got #{inspect(value)}"]}
 
   defp texts(map, path) do
     problems =

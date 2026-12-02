@@ -149,4 +149,65 @@ defmodule AshJourneys.ManifestTest do
                Manifest.from_json(%{json | "environment" => "operated", "steps" => no_figures})
     end
   end
+
+  describe "the run clock" do
+    @started ~U[2026-12-02 09:00:00.123456Z]
+    @finished ~U[2026-12-02 09:04:30.000000Z]
+
+    test "is optional: a manifest without it reads, and writes no clock", %{json: json} do
+      refute Map.has_key?(json, "started_at") or Map.has_key?(json, "finished_at")
+      assert {:ok, %{started_at: nil, finished_at: nil} = manifest} = Manifest.from_json(json)
+      refute Manifest.encode(manifest) =~ "started_at"
+      refute Manifest.encode(manifest) =~ "finished_at"
+    end
+
+    test "round-trips as ISO 8601 in UTC", %{root: root, manifest: manifest} do
+      clocked = %{manifest | started_at: @started, finished_at: @finished}
+      path = Manifest.write!(clocked, root)
+      assert {:ok, ^clocked} = Manifest.read(path)
+
+      assert %{
+               "started_at" => "2026-12-02T09:00:00.123456Z",
+               "finished_at" => "2026-12-02T09:04:30.000000Z"
+             } = Manifest.to_json(clocked)
+    end
+
+    test "is written whole: one end without the other is refused", %{json: json} do
+      assert {:error, [problem]} =
+               Manifest.from_json(Map.put(json, "started_at", "2026-12-02T09:00:00Z"))
+
+      assert problem =~ "manifest.finished_at: missing"
+
+      assert {:error, [problem]} =
+               Manifest.from_json(Map.put(json, "finished_at", "2026-12-02T09:00:00Z"))
+
+      assert problem =~ "manifest.started_at: missing"
+    end
+
+    test "a run that finishes before it starts is refused", %{json: json} do
+      clock = %{"started_at" => "2026-12-02T09:05:00Z", "finished_at" => "2026-12-02T09:00:00Z"}
+      assert {:error, [problem]} = Manifest.from_json(Map.merge(json, clock))
+      assert problem =~ "manifest.finished_at: 2026-12-02T09:00:00Z is before started_at"
+    end
+
+    test "a time that is not ISO 8601 with an offset, or null, is refused", %{json: json} do
+      for bad <- ["2026-12-02T09:00:00", "yesterday", "", nil, 1_764_666_000] do
+        clock = %{"started_at" => bad, "finished_at" => "2026-12-02T09:00:00Z"}
+        assert {:error, [problem]} = Manifest.from_json(Map.merge(json, clock))
+
+        assert problem =~
+                 "manifest.started_at: expected an ISO 8601 date and time with an offset"
+      end
+    end
+
+    test "an offset other than UTC reads as the same instant in UTC", %{json: json} do
+      clock = %{
+        "started_at" => "2026-12-02T04:00:00-05:00",
+        "finished_at" => "2026-12-02T09:01:00Z"
+      }
+
+      assert {:ok, %{started_at: ~U[2026-12-02 09:00:00Z]}} =
+               Manifest.from_json(Map.merge(json, clock))
+    end
+  end
 end
