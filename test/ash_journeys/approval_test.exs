@@ -720,6 +720,155 @@ defmodule AshJourneys.ApprovalTest do
     end
   end
 
+  describe "steps_problems/4: an :operated run proven by its deployment" do
+    setup %{declared: declared} do
+      ir = declared[@journey].ir
+      rasters = Runs.rasters(declared, @journey)
+      ran = Runs.manifest(declared, "operated-1", @journey, "en", rasters)
+
+      # As a runner against a deployment records it: no figures, and no trace it
+      # could read. The host dates it by its own clock.
+      operated = %{
+        ran
+        | environment: :operated,
+          started_at: ~U[2026-12-02 09:00:00Z],
+          finished_at: ~U[2026-12-02 09:04:00Z],
+          steps: Enum.map(ran.steps, &%{&1 | figures: [], correlation_id: nil, span_ids: []})
+      }
+
+      %{ir: ir, ran: ran, operated: operated, proof: [{"deactivate", "host-corr-1"}]}
+    end
+
+    defp proven(manifest, ir, proof),
+      do: Approval.steps_problems(manifest, ir, :none, proof: proof)
+
+    test "a traced step is measured by the host's proof alone", %{ir: ir} = ctx do
+      assert proven(ctx.operated, ir, ctx.proof) == []
+
+      # What the runner says of the trace is diagnosis: neither needed nor read.
+      said =
+        Runs.step(ctx.operated, "deactivate", &%{&1 | correlation_id: "client", span_ids: ["s"]})
+
+      assert proven(said, ir, ctx.proof) == []
+
+      # Untraced steps may be proven too.
+      assert proven(ctx.operated, ir, [{"find_the_person", "host-0"} | ctx.proof]) == []
+    end
+
+    test "a traced step with no proof entry is not measured, whatever the runner recorded",
+         %{ir: ir} = ctx do
+      claimed =
+        Runs.step(ctx.operated, "deactivate", &%{&1 | correlation_id: "client", span_ids: ["s"]})
+
+      for manifest <- [ctx.operated, claimed], proof <- [[], [{"find_the_person", "host-0"}]] do
+        assert proven(manifest, ir, proof) == [
+                 "step deactivate expects a trace but its deployment proved no correlation id " <>
+                   "for it, so it was not measured"
+               ]
+      end
+    end
+
+    test "a run with no clock, half a clock, or a clock that runs backwards", %{ir: ir} = ctx do
+      assert proven(%{ctx.operated | started_at: nil, finished_at: nil}, ir, ctx.proof) == [
+               "the run records no started_at; an :operated run is dated by its deployment's clock",
+               "the run records no finished_at; an :operated run is dated by its deployment's clock"
+             ]
+
+      assert proven(%{ctx.operated | finished_at: nil}, ir, ctx.proof) == [
+               "the run records no finished_at; an :operated run is dated by its deployment's clock"
+             ]
+
+      backwards = %{ctx.operated | finished_at: ~U[2026-12-02 08:59:59Z]}
+
+      assert proven(backwards, ir, ctx.proof) == [
+               "the run finished at 2026-12-02T08:59:59Z, before it started at 2026-12-02T09:00:00Z"
+             ]
+    end
+
+    test "a run that recorded figures", %{ir: ir} = ctx do
+      with_figures = %{ctx.ran | environment: :operated, started_at: ctx.operated.started_at}
+      with_figures = %{with_figures | finished_at: ctx.operated.finished_at}
+
+      assert proven(with_figures, ir, ctx.proof) == [
+               "an :operated run records no figures; figures come only from a seeded world"
+             ]
+    end
+
+    test "a proof of a step the run did not record", %{ir: ir} = ctx do
+      assert proven(ctx.operated, ir, [{"wave_goodbye", "host-9"} | ctx.proof]) == [
+               "the host proves step wave_goodbye, which the run did not record"
+             ]
+
+      skipped = %{
+        ctx.operated
+        | steps: Enum.reject(ctx.operated.steps, &(&1.name == "deactivate"))
+      }
+
+      assert proven(skipped, ir, ctx.proof) == [
+               "the host proves step deactivate, which the run did not record",
+               "step deactivate was not recorded"
+             ]
+    end
+
+    test "a proof out of order, twice for a step, or one correlation id for two steps",
+         %{ir: ir} = ctx do
+      assert proven(ctx.operated, ir, [{"deactivate", "h-2"}, {"find_the_person", "h-1"}]) == [
+               "the host proves steps in the order deactivate, find_the_person, but the run " <>
+                 "recorded them as find_the_person, deactivate"
+             ]
+
+      assert proven(ctx.operated, ir, [{"deactivate", "h-1"}, {"deactivate", "h-2"}]) == [
+               "the host proves step deactivate more than once; a step is proven by one correlation id"
+             ]
+
+      assert proven(ctx.operated, ir, [{"find_the_person", "h-1"}, {"deactivate", "h-1"}]) == [
+               "steps find_the_person, deactivate are proven by one correlation id h-1; " <>
+                 "each step is proven by its own"
+             ]
+    end
+
+    test "a proof that is not one proves nothing", %{ir: ir} = ctx do
+      for proof <- [nil, "host-corr-1", %{"deactivate" => "host-corr-1"}] do
+        assert [problem] = proven(ctx.operated, ir, proof)
+        assert problem =~ "not a list of {step, correlation id}, so it proves nothing"
+      end
+
+      for entry <- [{"deactivate", ""}, {"deactivate", nil}, {"", "h"}, {"deactivate"}, "x"] do
+        assert [problem] = proven(ctx.operated, ir, [entry])
+        assert problem =~ "not {step, correlation id} as two non-empty strings"
+      end
+    end
+
+    test "the other step checks still hold", %{ir: ir} = ctx do
+      unmeasured =
+        Runs.step(ctx.operated, "deactivate", &%{&1 | cursor: nil, actor: "leaver", attempts: 2})
+
+      problems = proven(unmeasured, ir, ctx.proof)
+
+      for expected <- ["recorded no cursor window", "ran as leaver", "took 2 attempts"],
+          do: assert(Enum.any?(problems, &(&1 =~ "step deactivate " <> expected)))
+    end
+
+    test "a proof is taken only for an :operated run", %{ir: ir} = ctx do
+      for environment <- [:test, :staging] do
+        assert Approval.steps_problems(%{ctx.ran | environment: environment}, ir, :recorded,
+                 proof: ctx.proof
+               ) == [
+                 "a host proof is taken only for an :operated run; a #{environment} run is " <>
+                   "measured by the trace it recorded"
+               ]
+      end
+    end
+
+    test "without a proof, a run is judged as before", %{ir: ir} = ctx do
+      assert Approval.steps_problems(ctx.operated, ir, :none) ==
+               Approval.steps_problems(ctx.operated, ir, :none, [])
+
+      assert ["step deactivate expects a trace but recorded no correlation id and span ids" <> _] =
+               Approval.steps_problems(ctx.operated, ir, :none)
+    end
+  end
+
   # The same journey with one changed word: a new declaration hash.
   defp changed_declaration(declared) do
     ir = Map.put(declared[@journey].ir, "title", "Revoke the access of a leaver")

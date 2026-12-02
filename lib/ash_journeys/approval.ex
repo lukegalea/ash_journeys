@@ -433,9 +433,141 @@ defmodule AshJourneys.Approval do
 
   An evidence sink, which receives a manifest and no directory, checks a run with
   this before it records it.
+
+  ## An operated run, proven by its deployment
+
+  `opts[:proof]` is the host's proof of an `:operated` run: what the deployment the
+  run drove found it recorded itself, as `[{step, correlation_id}]` in the order the
+  steps ran, one entry per step it proved. A runner against a live deployment
+  cannot read that deployment's spans, and nothing it reports is taken on trust, so
+  with a proof:
+
+    * a step that expects a trace is measured only by its proof entry. The
+      correlation id and span ids the runner recorded are diagnosis, neither needed
+      nor read;
+    * a step the proof names must be one the run recorded, once, in the order the
+      run recorded them, and no two steps share a correlation id;
+    * the run must record `started_at` and `finished_at`, which the host sets from
+      its own clock, and no figures.
+
+  A proof is taken only for an `:operated` run. Without one, a run is judged as
+  above.
   """
-  @spec steps_problems(Manifest.t(), map(), Path.t() | :recorded | :none) :: [String.t()]
-  def steps_problems(manifest, ir, figures) do
+  @spec steps_problems(Manifest.t(), map(), Path.t() | :recorded | :none, keyword()) ::
+          [String.t()]
+  def steps_problems(manifest, ir, figures, opts \\ []) do
+    case Keyword.fetch(opts, :proof) do
+      :error -> measured_steps(manifest, ir, figures, :recorded)
+      {:ok, proof} -> proven_steps(manifest, ir, figures, proof)
+    end
+  end
+
+  defp proven_steps(%Manifest{environment: :operated} = manifest, ir, figures, proof) do
+    case proof_shape(proof) do
+      [] ->
+        clock_problems(manifest) ++
+          operated_figures(manifest) ++
+          proof_problems(manifest, proof) ++
+          measured_steps(manifest, ir, figures, Map.new(proof))
+
+      malformed ->
+        malformed
+    end
+  end
+
+  defp proven_steps(%Manifest{environment: environment}, _ir, _figures, _proof),
+    do: [
+      "a host proof is taken only for an :operated run; a #{environment} run is measured " <>
+        "by the trace it recorded"
+    ]
+
+  defp proof_shape(proof) when is_list(proof) do
+    for entry <- proof, not proof_entry?(entry) do
+      "the host proof has #{inspect(entry)}, not {step, correlation id} as two non-empty " <>
+        "strings, so it proves nothing"
+    end
+  end
+
+  defp proof_shape(proof),
+    do: [
+      "the host proof is #{inspect(proof)}, not a list of {step, correlation id}, so it " <>
+        "proves nothing"
+    ]
+
+  defp proof_entry?({step, id}),
+    do: is_binary(step) and step != "" and is_binary(id) and id != ""
+
+  defp proof_entry?(_entry), do: false
+
+  defp clock_problems(manifest) do
+    clock =
+      for {key, nil} <- [started_at: manifest.started_at, finished_at: manifest.finished_at] do
+        "the run records no #{key}; an :operated run is dated by its deployment's clock"
+      end
+
+    case manifest do
+      %{started_at: %DateTime{} = started, finished_at: %DateTime{} = finished} ->
+        if DateTime.compare(finished, started) == :lt,
+          do: [
+            "the run finished at #{DateTime.to_iso8601(finished)}, before it started at " <>
+              DateTime.to_iso8601(started)
+          ],
+          else: clock
+
+      _manifest ->
+        clock
+    end
+  end
+
+  defp operated_figures(manifest) do
+    if Enum.any?(manifest.steps, &(&1.figures != [])),
+      do: ["an :operated run records no figures; figures come only from a seeded world"],
+      else: []
+  end
+
+  # Each proven step is one the run recorded, proven once, in the order the run
+  # recorded them, by a correlation id of its own.
+  defp proof_problems(manifest, proof) do
+    recorded = Enum.map(manifest.steps, & &1.name)
+    proven = Enum.map(proof, &elem(&1, 0))
+
+    unrecorded =
+      for step <- Enum.uniq(proven), step not in recorded do
+        "the host proves step #{step}, which the run did not record"
+      end
+
+    twice =
+      for step <- Enum.uniq(proven -- Enum.uniq(proven)) do
+        "the host proves step #{step} more than once; a step is proven by one correlation id"
+      end
+
+    in_run = Enum.uniq(Enum.filter(proven, &(&1 in recorded)))
+    run_order = Enum.filter(recorded, &(&1 in in_run))
+
+    order =
+      if twice == [] and in_run != run_order,
+        do: [
+          "the host proves steps in the order #{Enum.join(in_run, ", ")}, but the run " <>
+            "recorded them as #{Enum.join(run_order, ", ")}"
+        ],
+        else: []
+
+    shared =
+      proof
+      |> Enum.group_by(&elem(&1, 1), &elem(&1, 0))
+      |> Enum.filter(fn {_id, steps} -> length(Enum.uniq(steps)) > 1 end)
+      |> Enum.sort()
+      |> Enum.map(fn {id, steps} ->
+        "steps #{Enum.join(Enum.uniq(steps), ", ")} are proven by one correlation id " <>
+          "#{id}; each step is proven by its own"
+      end)
+
+    unrecorded ++ twice ++ order ++ shared
+  end
+
+  # `trace` is `:recorded` (a trace is the correlation id and span ids the run
+  # recorded) or the host's proof by step name (a trace is the host's entry).
+  defp measured_steps(manifest, ir, figures, trace) do
     declared = Enum.map(ir["steps"], & &1["name"])
     recorded = Enum.map(manifest.steps, & &1.name)
     steps = Map.new(ir["steps"], &{&1["name"], &1})
@@ -458,7 +590,11 @@ defmodule AshJourneys.Approval do
     sequence ++
       Enum.flat_map(manifest.steps, fn step ->
         if ir_step = steps[step.name],
-          do: Enum.map(step_problems(step, ir_step, figures), &"step #{step.name} #{&1}"),
+          do:
+            Enum.map(
+              step_problems(step, ir_step, figures, trace),
+              &"step #{step.name} #{&1}"
+            ),
           else: []
       end)
   end
@@ -476,7 +612,10 @@ defmodule AshJourneys.Approval do
   Unprefixed; `[]` when it is.
   """
   @spec step_problems(Step.t(), map(), Path.t() | :recorded | :none) :: [String.t()]
-  def step_problems(%Step{} = step, ir_step, figures) do
+  def step_problems(%Step{} = step, ir_step, figures),
+    do: step_problems(step, ir_step, figures, :recorded)
+
+  defp step_problems(step, ir_step, figures, trace) do
     traced? =
       Enum.any?(
         ir_step["body"],
@@ -491,8 +630,7 @@ defmodule AshJourneys.Approval do
         step.attempts != 1 &&
           "took #{step.attempts} attempts; only a pass on the first attempt is approvable",
         step.cursor == nil && "recorded no cursor window, so its assertions were not measured",
-        (traced? and (step.correlation_id == nil or step.span_ids == [])) &&
-          "expects a trace but recorded no correlation id and span ids, so it was not measured"
+        traced? && trace_problem(step, trace)
       ]
       |> Enum.filter(&is_binary/1)
 
@@ -501,6 +639,19 @@ defmodule AshJourneys.Approval do
       tasks_problems(step, ir_step) ++
       shown_problems(step, ir_step) ++ figures_problems(step, ir_step, figures)
   end
+
+  defp trace_problem(%Step{correlation_id: id, span_ids: [_ | _]}, :recorded) when id != nil,
+    do: nil
+
+  defp trace_problem(_step, :recorded),
+    do: "expects a trace but recorded no correlation id and span ids, so it was not measured"
+
+  defp trace_problem(%Step{name: name}, proof) when is_map_key(proof, name), do: nil
+
+  defp trace_problem(_step, _proof),
+    do:
+      "expects a trace but its deployment proved no correlation id for it, so it was not " <>
+        "measured"
 
   # Every record a `submit … as:` binds is recorded, and nothing else is.
   defp bound_problems(step, ir_step) do

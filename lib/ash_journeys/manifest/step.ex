@@ -11,7 +11,9 @@ defmodule AshJourneys.Manifest.Step do
       approval or evidence.
     * `cursor`: the span window the step's assertions read, `%{from: n, to: m}` as
       positions in the run's span stream, `[from, to)`.
-    * `correlation_id` and `span_ids`: the trace the step's actions produced.
+    * `correlation_id` and `span_ids`: the trace the step's actions produced. On an
+      `:operated` run they are diagnosis: its deployment proves the step
+      (`AshJourneys.Approval.steps_problems/4`).
     * `figures`: what the step captured (`AshJourneys.Manifest.Figure`).
     * `error`: the failure, for a step that did not pass.
     * `bound`: the record each `submit … as:` of the step bound, binding name to
