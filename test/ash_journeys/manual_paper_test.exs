@@ -706,6 +706,20 @@ defmodule AshJourneys.ManualPaperTest do
                 ["priv/journeys/manuals.lock.json is not as mix ash_journeys.manual writes it"]}
     end
 
+    test "check refuses a top-level key in the lock that the task does not write", %{
+      root: root,
+      declared: declared,
+      manuals: manuals,
+      opts: opts
+    } do
+      {:ok, lock} = ManualLock.read(root)
+      File.write!(ManualLock.path(root), ManualLock.encode(Map.put(lock, "approved_by", "me")))
+
+      assert Paper.check(root, declared, manuals, opts) ==
+               {:error,
+                ["priv/journeys/manuals.lock.json has a key the task does not write: approved_by"]}
+    end
+
     test "check names a manual nothing makes any more, and a stray PDF", %{
       root: root,
       declared: declared,

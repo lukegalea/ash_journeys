@@ -151,7 +151,8 @@ if Code.ensure_loaded?(AshPaper.Raster) do
     @doc """
     Makes every configured manual again and compares it with what is committed
     under the project root `root`: each PDF's bytes, each lock entry field by
-    field, entries and PDFs nothing makes any more, and the lock file's bytes.
+    field, entries and PDFs nothing makes any more, top-level lock keys the task does not
+    write, and the lock file's bytes.
     `:ok`, or every difference, each named.
     """
     @spec check(Path.t(), Lock.declared(), %{String.t() => Manual.t()}, keyword()) ::
@@ -163,6 +164,7 @@ if Code.ensure_loaded?(AshPaper.Raster) do
 
         problems =
           Enum.flat_map(made, &compare(&1, committed, root)) ++
+            unknown_keys(committed, expected) ++
             orphans(committed, expected) ++
             stray_files(root, made) ++
             bytes(root, committed, expected)
@@ -240,6 +242,12 @@ if Code.ensure_loaded?(AshPaper.Raster) do
             ["#{name}: #{Enum.join(at, ".")} is #{inspect(a)} in the lock, #{inspect(b)} now"]
         end
       end)
+    end
+
+    # The task writes the keys of `lock/1` and no others.
+    defp unknown_keys(committed, expected) do
+      for key <- Enum.sort(Map.keys(committed) -- Map.keys(expected)),
+          do: "priv/journeys/manuals.lock.json has a key the task does not write: #{key}"
     end
 
     defp orphans(committed, expected) do
