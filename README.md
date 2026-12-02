@@ -570,4 +570,8 @@ ash_a2ui, ash_bpmn and ash_state_machine are optional dependencies: add the ones
 your journeys name surfaces' tables and forms, process tasks or transitions through.
 ash_paper is optional too: add it to render manuals (see [The PDF](#the-pdf)).
 
+Add `:ash_journeys` to `import_deps` in your `.formatter.exs`, so `mix format`
+writes journeys and manuals without parentheses (`journeys [:a, :b]`, not
+`journeys([:a, :b])`). The package exports the rule for both DSLs.
+
 MIT licensed.
