@@ -8,7 +8,7 @@ defmodule AshJourneys.IndexTest do
   use ExUnit.Case, async: false
   use ExUnitProperties
 
-  alias AshJourneys.{Approval, Index, Ir, Lock}
+  alias AshJourneys.{Approval, Index, Ir, Lock, Tour}
   alias AshJourneys.Dsl.{Expect, Journey, Open, Persona, RowAction, Step}
   alias AshJourneys.Test.Runs
 
@@ -288,7 +288,8 @@ defmodule AshJourneys.IndexTest do
   end
 
   describe "a journey not proven in the locale says nothing" do
-    # One test per refusal of `AshJourneys.Lock.verify/6`.
+    # One test per refusal of `AshJourneys.Lock.verify/6`. The guide and the tour of
+    # each surface it acts on are refused alike (`AshJourneys.Tour.for_surface/6`).
 
     defp assert_says_nothing(guide, refusal) do
       assert guide.status == refusal
@@ -308,6 +309,13 @@ defmodule AshJourneys.IndexTest do
       guide = Index.guide(root, lock, journey, locale)
       assert_says_nothing(guide, refusal)
       assert guide.reasons == reasons
+
+      for surface <- [:people, "people"],
+          do:
+            assert(
+              Tour.for_surface(root, lock, journey, surface, locale) == {:error, refusal, reasons}
+            )
+
       reasons
     end
 
@@ -315,6 +323,15 @@ defmodule AshJourneys.IndexTest do
       lock = approve!(root, declared)
       [reason] = refused(root, lock, declared[@journey], "fr", :unapproved)
       assert reason =~ "no run is approved"
+    end
+
+    test "no CI record of the approved run", %{root: root, declared: declared} do
+      approve!(root, declared)
+      Runs.downgrade_lock!(root)
+      {:ok, lock} = Lock.read(root)
+
+      [reason] = refused(root, lock, declared[@journey], "en", :unrecorded)
+      assert reason =~ "unrecorded"
     end
 
     test "a newer declaration", %{root: root, declared: declared} do
