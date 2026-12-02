@@ -860,12 +860,27 @@ defmodule AshJourneys.ApprovalTest do
       end
     end
 
-    test "without a proof, a run is judged as before", %{ir: ir} = ctx do
-      assert Approval.steps_problems(ctx.operated, ir, :none) ==
-               Approval.steps_problems(ctx.operated, ir, :none, [])
+    test "without a proof, its traced steps are unmeasured, whatever the runner recorded",
+         %{ir: ir} = ctx do
+      claimed =
+        Runs.step(ctx.operated, "deactivate", &%{&1 | correlation_id: "client", span_ids: ["s"]})
 
-      assert ["step deactivate expects a trace but recorded no correlation id and span ids" <> _] =
-               Approval.steps_problems(ctx.operated, ir, :none)
+      for manifest <- [ctx.operated, claimed] do
+        assert Approval.steps_problems(manifest, ir, :none) == proven(manifest, ir, [])
+
+        assert Approval.steps_problems(manifest, ir, :none) == [
+                 "step deactivate expects a trace but its deployment proved no correlation id " <>
+                   "for it, so it was not measured"
+               ]
+      end
+
+      undated = %{claimed | started_at: nil, finished_at: nil}
+
+      assert "the run records no started_at; an :operated run is dated by its deployment's clock" in Approval.steps_problems(
+               undated,
+               ir,
+               :none
+             )
     end
   end
 

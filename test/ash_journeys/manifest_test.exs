@@ -140,13 +140,25 @@ defmodule AshJourneys.ManifestTest do
     end
 
     test "an :operated run with figures: figures come only from a seeded world", %{json: json} do
-      assert {:error, [problem]} = Manifest.from_json(%{json | "environment" => "operated"})
+      clock = %{"started_at" => "2026-12-02T09:00:00Z", "finished_at" => "2026-12-02T09:04:00Z"}
+      operated = json |> Map.merge(clock) |> Map.put("environment", "operated")
+
+      assert {:error, [problem]} = Manifest.from_json(operated)
       assert problem =~ "an :operated run records no figures"
 
       no_figures = Enum.map(json["steps"], &%{&1 | "figures" => []})
 
       assert {:ok, %{environment: :operated}} =
+               Manifest.from_json(%{operated | "steps" => no_figures})
+    end
+
+    test "an :operated run without its clock: it is dated by its deployment", %{json: json} do
+      no_figures = Enum.map(json["steps"], &%{&1 | "figures" => []})
+
+      assert {:error, [problem]} =
                Manifest.from_json(%{json | "environment" => "operated", "steps" => no_figures})
+
+      assert problem =~ "an :operated run records started_at and finished_at"
     end
   end
 

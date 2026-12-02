@@ -450,15 +450,17 @@ defmodule AshJourneys.Approval do
     * the run must record `started_at` and `finished_at`, which the host sets from
       its own clock, and no figures.
 
-  A proof is taken only for an `:operated` run. Without one, a run is judged as
-  above.
+  A proof is taken only for an `:operated` run, and an `:operated` run is judged
+  only with one: without `opts[:proof]`, its proof is empty, so each step that
+  expects a trace is unmeasured.
   """
   @spec steps_problems(Manifest.t(), map(), Path.t() | :recorded | :none, keyword()) ::
           [String.t()]
   def steps_problems(manifest, ir, figures, opts \\ []) do
-    case Keyword.fetch(opts, :proof) do
-      :error -> measured_steps(manifest, ir, figures, :recorded)
-      {:ok, proof} -> proven_steps(manifest, ir, figures, proof)
+    case {Keyword.fetch(opts, :proof), manifest.environment} do
+      {:error, :operated} -> proven_steps(manifest, ir, figures, [])
+      {:error, _environment} -> measured_steps(manifest, ir, figures, :recorded)
+      {{:ok, proof}, _environment} -> proven_steps(manifest, ir, figures, proof)
     end
   end
 

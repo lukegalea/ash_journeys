@@ -282,7 +282,9 @@ What the host must prove, and what the check refuses without it:
 
 Every other step check holds as for any run: each declared step recorded in order,
 as its persona, passed on its first attempt, with its cursor window. A proof is
-taken only for an `:operated` run. Finding the audit rows, and deciding what a
+taken only for an `:operated` run, and an `:operated` run is judged only with one:
+without `proof:`, each step that expects a trace is unmeasured. An `:operated`
+manifest without `started_at` and `finished_at` does not read. Finding the audit rows, and deciding what a
 passing operated run is evidence of, are the host's.
 
 ## Documentation pages and translation
