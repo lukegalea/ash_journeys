@@ -1,0 +1,87 @@
+{
+  "component": "helpArticle",
+  "goal": "Sa connexion cesse de fonctionner.",
+  "id": "root",
+  "outcome": "Son accès est révoqué.",
+  "proof": "Chaque étape a réussi du premier coup dans l'exécution ci-1, au commit 0123456789ab.",
+  "steps": [
+    {
+      "number": 1,
+      "text": [
+        [
+          {
+            "text": "La personne qui part est encore connectée."
+          }
+        ]
+      ]
+    },
+    {
+      "figures": [
+        {
+          "alt": "Ouvrez Personnes et trouvez la personne qui part.",
+          "height": 30,
+          "src": "/figures/a4604f22b8220b57b44677cce82b4fa6fd51d34a41df0ae053154e70d954ffaf.png",
+          "width": 40
+        }
+      ],
+      "number": 2,
+      "text": [
+        [
+          {
+            "text": "Ouvrez "
+          },
+          {
+            "strong": true,
+            "text": "Personnes"
+          },
+          {
+            "text": " et trouvez la personne qui part."
+          }
+        ]
+      ]
+    },
+    {
+      "figures": [
+        {
+          "alt": "Choisissez Désactiver.",
+          "height": 30,
+          "src": "/figures/a4604f22b8220b57b44677cce82b4fa6fd51d34a41df0ae053154e70d954ffaf.png",
+          "width": 40
+        }
+      ],
+      "notes": [
+        {
+          "kind": "warning",
+          "label": "Attention",
+          "text": "Sa prochaine action dans l'application la renvoie à la connexion."
+        }
+      ],
+      "number": 3,
+      "text": [
+        [
+          {
+            "text": "Choisissez "
+          },
+          {
+            "strong": true,
+            "text": "Désactiver"
+          },
+          {
+            "text": "."
+          }
+        ]
+      ]
+    },
+    {
+      "number": 4,
+      "text": [
+        [
+          {
+            "text": "Si elle essaie de nouveau l'application, elle est renvoyée à la connexion."
+          }
+        ]
+      ]
+    }
+  ],
+  "title": "Révoquer l'accès d'une personne qui part"
+}
