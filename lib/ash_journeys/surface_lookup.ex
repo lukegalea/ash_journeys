@@ -1,7 +1,13 @@
 defmodule AshJourneys.SurfaceLookup do
-  @moduledoc false
-  # Surfaces and their A2UI manifests, for the verifiers and the start-of-run check.
-  # ash_a2ui is optional: without it, nothing on a surface can be named.
+  @moduledoc """
+  Surfaces and their A2UI manifests, as the journey verifiers and the start-of-run
+  check read them from a host's `AshJourneys.SurfaceRegistry`.
+
+  It is public so that a package verifying other declarations against the same
+  surfaces (an acceptance criterion naming a table, a column or a row action)
+  reads them exactly as journeys do. ash_a2ui is optional: without it, nothing on
+  a surface can be named.
+  """
 
   @compile {:no_warn_undefined, AshA2ui.Manifest}
 
