@@ -281,7 +281,11 @@ What the host must prove, and what the check refuses without it:
   recorded them, and no two steps share a correlation id.
 
 Every other step check holds as for any run: each declared step recorded in order,
-as its persona, passed on its first attempt, with its cursor window. A proof is
+as its persona, and passed on its first attempt. No step is asked for a cursor
+window, which is over the run's own spans: a runner against a deployment reads
+none. A step that expects a process task (`expect task:`) is measured by the
+`tasks` the manifest records, and a runner against a deployment records none, so
+the host records what the deployment found before it judges the run. A proof is
 taken only for an `:operated` run. Finding the audit rows, and deciding what a
 passing operated run is evidence of, are the host's.
 

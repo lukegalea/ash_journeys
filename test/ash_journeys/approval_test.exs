@@ -726,14 +726,18 @@ defmodule AshJourneys.ApprovalTest do
       rasters = Runs.rasters(declared, @journey)
       ran = Runs.manifest(declared, "operated-1", @journey, "en", rasters)
 
-      # As a runner against a deployment records it: no figures, and no trace it
-      # could read. The host dates it by its own clock.
+      # As a runner against a deployment records it: no figures, and no trace or
+      # span window it could read. The host dates it by its own clock.
       operated = %{
         ran
         | environment: :operated,
           started_at: ~U[2026-12-02 09:00:00Z],
           finished_at: ~U[2026-12-02 09:04:00Z],
-          steps: Enum.map(ran.steps, &%{&1 | figures: [], correlation_id: nil, span_ids: []})
+          steps:
+            Enum.map(
+              ran.steps,
+              &%{&1 | figures: [], cursor: nil, correlation_id: nil, span_ids: []}
+            )
       }
 
       %{ir: ir, ran: ran, operated: operated, proof: [{"deactivate", "host-corr-1"}]}
@@ -841,12 +845,34 @@ defmodule AshJourneys.ApprovalTest do
 
     test "the other step checks still hold", %{ir: ir} = ctx do
       unmeasured =
-        Runs.step(ctx.operated, "deactivate", &%{&1 | cursor: nil, actor: "leaver", attempts: 2})
+        Runs.step(ctx.operated, "deactivate", &%{&1 | actor: "leaver", attempts: 2})
 
       problems = proven(unmeasured, ir, ctx.proof)
 
-      for expected <- ["recorded no cursor window", "ran as leaver", "took 2 attempts"],
+      for expected <- ["ran as leaver", "took 2 attempts"],
           do: assert(Enum.any?(problems, &(&1 =~ "step deactivate " <> expected)))
+
+      failed = Runs.step(ctx.operated, "deactivate", &%{&1 | status: :failed, error: "gone"})
+      assert "step deactivate failed: gone" in proven(failed, ir, ctx.proof)
+    end
+
+    test "no step is asked for a cursor window, which is over spans the runner cannot read",
+         %{ir: ir} = ctx do
+      assert Enum.all?(ctx.operated.steps, &(&1.cursor == nil))
+      assert proven(ctx.operated, ir, ctx.proof) == []
+
+      # A window the runner recorded anyway is neither needed nor read.
+      windowed = Runs.step(ctx.operated, "deactivate", &%{&1 | cursor: %{from: 0, to: 3}})
+      assert proven(windowed, ir, ctx.proof) == []
+
+      # Without a proof, a step with no window is unmeasured, as before.
+      unwindowed = Runs.step(ctx.ran, "deactivate", &%{&1 | cursor: nil})
+
+      assert "step deactivate recorded no cursor window, so its assertions were not measured" in Approval.steps_problems(
+               unwindowed,
+               ir,
+               :recorded
+             )
     end
 
     test "a proof is taken only for an :operated run", %{ir: ir} = ctx do
@@ -864,8 +890,14 @@ defmodule AshJourneys.ApprovalTest do
       assert Approval.steps_problems(ctx.operated, ir, :none) ==
                Approval.steps_problems(ctx.operated, ir, :none, [])
 
-      assert ["step deactivate expects a trace but recorded no correlation id and span ids" <> _] =
-               Approval.steps_problems(ctx.operated, ir, :none)
+      # Without a proof, nothing the deployment found measures it: no step has a
+      # window, and the traced step has no trace.
+      problems = Approval.steps_problems(ctx.operated, ir, :none)
+
+      assert ("step deactivate expects a trace but recorded no correlation id and span ids, " <>
+                "so it was not measured") in problems
+
+      assert "step deactivate recorded no cursor window, so its assertions were not measured" in problems
     end
   end
 
