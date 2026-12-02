@@ -477,6 +477,22 @@ surface the main persona takes no step on (`:no_steps`), and a step whose target
 has no anchor refuses the whole tour (`:unanchored`), naming the step and the
 surface. Nothing in it is a player's type.
 
+`AshJourneys.A2ui.HelpArticle.node(root, lock, journey, locale, opts)` is a guide as
+the admin catalog's `helpArticle` component (ash_a2ui's admin catalog, 3.21): a
+plain JSON-ready map, built from `guide/5`, that compiles with ash_a2ui present and
+names none of its functions. A step's paragraphs are its `say`s, with the `ui/1`
+labels as `strong` runs; its notes carry the word for their kind in the reader's
+language (the manual's `:info`, `:tip` and `:warning` strings); its figures are the
+approved files, at the size approved, addressed by the host's `:figure_url`
+function (called with the file's digest). `:tour_surface` and `:show_me` (the host's
+label and action) set `showMe` only when the journey has a proven tour of that
+surface; a refused tour leaves it out. A journey that is not proven gives no node,
+with `guide/5`'s refusal and reasons, and so does a word the backend cannot
+translate (`:untranslated`), a figure without an address (`:figure_url`) and a
+paragraph that no longer reads as the approved run recorded it (`:drifted`). The
+module compiles only when ash_a2ui is present; `mix compile --no-optional-deps`
+skips it.
+
 `AshJourneys.JourneyGuide` is a resource fragment over the index, for a host that
 serves guides through Ash (and so through its policies and APIs):
 
