@@ -1,5 +1,6 @@
 # Rules for working with AshJourneys
 
+- Add `:ash_journeys` to `import_deps` in the host's `.formatter.exs`, so `mix format` keeps the journey and manual DSLs free of parentheses.
 - A journey's steps reference declared symbols, such as surface ids, Ash actions and A2UI row-action ids. Never write a CSS selector or a URL in a journey.
 - Narration (`say`, `note`, `title`, `goal`, `outcome`) is authored prose held as gettext msgids. Never generate it from the steps.
 - Documentation, help and agent answers read only approved runs (`priv/journeys/`). Never render from a declaration or a raw run.
