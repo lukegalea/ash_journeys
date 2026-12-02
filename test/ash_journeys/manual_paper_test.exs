@@ -379,6 +379,20 @@ defmodule AshJourneys.ManualPaperTest do
              ]
     end
 
+    test "a layout without the contents list is refused, naming the missing contents",
+         %{declared: declared, manual: manual, opts: opts} = context do
+      {payload, _rendered, content} = built(context, "en")
+      rendered = edited(payload, content, opts, "#paper-outline()", "")
+
+      assert {:error, problems} =
+               Paper.gate(rendered, payload, opts[:theme], declared, manual, opts)
+
+      assert problems == [
+               "manual administrators (en): revoke_a_leavers_access: the contents list has no entry for it",
+               "manual administrators (en): create_and_rename_a_team: the contents list has no entry for it"
+             ]
+    end
+
     test "steps printed in another order fail read-back, so the gate refuses the manual",
          %{declared: declared, manual: manual, opts: opts} = context do
       {payload, _rendered, content} = built(context, "en")
