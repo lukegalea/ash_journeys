@@ -464,6 +464,19 @@ config :ash_paper,
 The same rule holds: a journey that is not proven in a locale says nothing there,
 and a proof names the commit its approved run recorded, not the current one.
 
+`AshJourneys.Tour.for_surface(root, lock, journey, surface, locale)` is a journey's
+tour of one surface, as plain data for a host to play on the page the reader has
+open: the steps the main persona (the first one declared) takes on that surface, in
+order, each with a title and body from the approved run's texts and the anchor of
+the element it acts on, and the step where the journey continues. An anchor is the
+selector the surface's A2UI manifest names for that element, with the manifest
+locator's shadow flag, and, for a control on a row, the row frame to find it in (any
+row the reader can see, not the world's named one). A journey that is not proven
+gives no tour, with `AshJourneys.Lock.verify/6`'s refusal and reasons; so does a
+surface the main persona takes no step on (`:no_steps`), and a step whose target
+has no anchor refuses the whole tour (`:unanchored`), naming the step and the
+surface. Nothing in it is a player's type.
+
 `AshJourneys.JourneyGuide` is a resource fragment over the index, for a host that
 serves guides through Ash (and so through its policies and APIs):
 
