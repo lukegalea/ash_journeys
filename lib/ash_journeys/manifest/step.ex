@@ -31,6 +31,13 @@ defmodule AshJourneys.Manifest.Step do
       entry only once it has checked the page shows it, so a step that expects
       something shown and records nothing for it was not measured. Recorded only
       when the step expects something shown, for the same reason as `bound`.
+    * `tour_checked`: in a run that checks tours, whether the step's part of
+      its surface's tour (`AshJourneys.Tour`) was played on the page before the
+      step acted, and pointed at the element the step acted on. `true` only
+      when it was checked and held; `false` for a step that had no tour step to
+      check, or whose check failed. `nil`, and not written, in a run that does
+      not check tours, so its manifest reads and writes as it did before the
+      key existed.
   """
 
   defstruct [
@@ -41,6 +48,7 @@ defmodule AshJourneys.Manifest.Step do
     :cursor,
     :correlation_id,
     :error,
+    :tour_checked,
     attempts: 1,
     span_ids: [],
     figures: [],
@@ -76,7 +84,8 @@ defmodule AshJourneys.Manifest.Step do
           error: String.t() | nil,
           bound: %{String.t() => String.t()},
           tasks: [task()],
-          shown: [shown()]
+          shown: [shown()],
+          tour_checked: boolean() | nil
         }
 
   @doc "The step statuses a manifest may record."
