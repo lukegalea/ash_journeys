@@ -137,6 +137,9 @@ defmodule AshJourneys.Manifest do
     |> then(&if(step.bound == %{}, do: &1, else: Map.put(&1, "bound", step.bound)))
     |> then(&if(step.tasks == [], do: &1, else: Map.put(&1, "tasks", stringify(step.tasks))))
     |> then(&if(step.shown == [], do: &1, else: Map.put(&1, "shown", step.shown)))
+    |> then(
+      &if(step.tour_checked == nil, do: &1, else: Map.put(&1, "tour_checked", step.tour_checked))
+    )
   end
 
   defp step_fields(%Step{} = step) do
@@ -321,8 +324,9 @@ defmodule AshJourneys.Manifest do
     )
   end
 
-  # `bound`, `tasks` and `shown` are optional: a step that binds nothing,
-  # expects no task, or expects nothing shown, does not record them.
+  # `bound`, `tasks`, `shown` and `tour_checked` are optional: a step that binds
+  # nothing, expects no task, or expects nothing shown, and a run that does not
+  # check tours, do not record them.
   defp step(map, path) do
     {bound, bound_problems} =
       optional(map, "bound", %{}, Json.object(&bound/2), path)
@@ -333,11 +337,14 @@ defmodule AshJourneys.Manifest do
     {shown, shown_problems} =
       optional(map, "shown", [], Json.list(Json.object(&shown/2)), path)
 
-    optional_problems = bound_problems ++ task_problems ++ shown_problems
+    {tour_checked, tour_problems} =
+      optional(map, "tour_checked", nil, Json.boolean(), path)
 
-    case step_record(Map.drop(map, ["bound", "tasks", "shown"]), path) do
+    optional_problems = bound_problems ++ task_problems ++ shown_problems ++ tour_problems
+
+    case step_record(Map.drop(map, ["bound", "tasks", "shown", "tour_checked"]), path) do
       {%Step{} = step, []} when optional_problems == [] ->
-        {%{step | bound: bound, tasks: tasks, shown: shown}, []}
+        {%{step | bound: bound, tasks: tasks, shown: shown, tour_checked: tour_checked}, []}
 
       {_step, problems} ->
         {nil, problems ++ optional_problems}

@@ -172,7 +172,10 @@ state and highlight box. Where the step declares them, it also records the recor
 each `submit … as:` bound (`bound`), each process task it found (`tasks`), and each
 section and field it checked the page shows (`shown`). Approval refuses a step that
 declares one of these and did not record it, so a runner that skips a check cannot
-pass the step.
+pass the step. A runner that checks tours (`AshJourneys.Tour`) inside the run also
+records, for each step, whether that step's part of the tour was played on the page
+and pointed at the element the step acted on (`tour_checked`). A run that does not
+check tours writes no such key.
 
 Name the modules that declare journeys:
 
