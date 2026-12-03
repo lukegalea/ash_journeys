@@ -31,6 +31,48 @@ defmodule AshJourneys.Manifest.Step do
       entry only once it has checked the page shows it, so a step that expects
       something shown and records nothing for it was not measured. Recorded only
       when the step expects something shown, for the same reason as `bound`.
+    * `tour_checked`: in a run that checks tours, whether the step's part of
+      its surface's tour (`AshJourneys.Tour`) was played on the page before the
+      step acted, and pointed at the element the step acted on. `true` only
+      when it was checked and held; `false` for a step that had no tour step to
+      check, or whose check failed. `nil`, and not written, in a run that does
+      not check tours, so its manifest reads and writes as it did before the
+      key existed.
+
+  A run that captures evidence (the manifest's `capture`) adds, for each step it
+  ran; each is `nil`, and not written, otherwise:
+
+    * `snapshot`: what the page showed once the step's last entry was done,
+      `%{"url" => m, "a11y" => m, "data_model" => m}`, each an
+      `AshJourneys.Manifest.Measurement`: the page's path, the accessibility
+      snapshot of the step's surface region, and the A2UI data model the
+      renderer held for that surface. A value the runner could not take is
+      unmeasured, with its reason; a step that failed still records what the
+      page showed when it stopped.
+    * `interactions`: each interaction the step attempted, in order, as
+      `%{"node" => n, "type" => kind, "surface" => surface, "status" =>
+      "performed" | "failed", ...}`: `node` is its index in the step's IR `body`
+      (`AshJourneys.Ir`), and its target is under the same key as in the IR
+      (`"id"` for a row action, `"form"`, `"table"`, `"anchor"` for a step that
+      acts through a manifest anchor), with `"record"`, the primary key of the
+      record it acted on, when there is one. An interaction through an anchor
+      also records its `"effect"`, `%{"kind" => kind, "path" => path, "before"
+      => before, "after" => after}`: `"state"` (the data-model value at `path`
+      a tab, card, sort or page changed), `"revealed"` (the values a reveal
+      showed), `"landed"` (the page a primary action opened) or `"restored"`
+      (the page and query state a history back brought back); `before` and
+      `after` are what the runner read, as strings. An interaction after the
+      one that failed was never attempted, and is not listed.
+    * `expectations`: each `expect`, `shows` and `task` node of the step's IR
+      `body`, in order, as `%{"node" => n, "type" => type, "status" => "passed"
+      | "failed" | "not_run"}`.
+    * `audit`: for each row action and submit an `expect audit: true` of the
+      step proved, `%{"resource", "action", "record", "status" => "measured",
+      "rows" => [id]}`, the audit rows the host found it by, or `"status" =>
+      "unmeasured"` with a `"reason"` when the host did not say which rows.
+
+  Only a first attempt is evidence: a step that passed with `attempts` over 1 is
+  flaky (`AshJourneys.RunEvidence`).
   """
 
   defstruct [
@@ -41,6 +83,11 @@ defmodule AshJourneys.Manifest.Step do
     :cursor,
     :correlation_id,
     :error,
+    :tour_checked,
+    :snapshot,
+    :interactions,
+    :expectations,
+    :audit,
     attempts: 1,
     span_ids: [],
     figures: [],
@@ -76,7 +123,12 @@ defmodule AshJourneys.Manifest.Step do
           error: String.t() | nil,
           bound: %{String.t() => String.t()},
           tasks: [task()],
-          shown: [shown()]
+          shown: [shown()],
+          tour_checked: boolean() | nil,
+          snapshot: %{String.t() => AshJourneys.Manifest.Measurement.t()} | nil,
+          interactions: [%{String.t() => term()}] | nil,
+          expectations: [%{String.t() => term()}] | nil,
+          audit: [%{String.t() => term()}] | nil
         }
 
   @doc "The step statuses a manifest may record."

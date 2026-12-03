@@ -588,6 +588,7 @@ if Code.ensure_loaded?(AshPaper.Raster) do
     @doc """
     Compares the blocks of a manual's PDF in `locale` (`AshPaper.Verify.blocks/3`)
     with what its declaration resolves to now, without the payload: each journey's
+    contents entry (present, since the manual always prints its contents list),
     heading (its title) and goal, and each step's number, persona label and "what
     to do" (`what_to_do/2` over `AshJourneys.L10n.texts/3` and the note words), in
     the order the manual holds them; that each step's figures, and no others,
@@ -662,11 +663,20 @@ if Code.ensure_loaded?(AshPaper.Raster) do
               do: [": the PDF prints a step the declaration does not have"],
               else: []
 
-          Enum.reject(header ++ steps, &is_nil/1) ++ extra ++ placement(order, ir, key)
+          Enum.reject(header ++ steps ++ [contents(blocks, key)], &is_nil/1) ++
+            extra ++ placement(order, ir, key)
 
         {:error, problems} ->
           Enum.map(problems, &" does not resolve: #{&1}")
       end
+    end
+
+    # ash_paper compares the contents list only when the layout prints one, so a manual
+    # that must have one asks for each journey's entry itself.
+    defp contents(blocks, key) do
+      if Map.has_key?(blocks, "contents:#{key}"),
+        do: nil,
+        else: ": the contents list has no entry for it"
     end
 
     # The figures the PDF prints after each step's row (before the next row), in

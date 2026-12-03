@@ -4,9 +4,13 @@ defmodule AshJourneys.Verifiers.VerifyJourney do
 
     * journey names are unique in the module, locales are given, and the metadata is
       JSON data;
+    * its purposes (`AshJourneys.Purpose`) are known, given, and each given once,
+      and a documentation journey (`:docs` among them) names its `kind`;
     * persona and step names are unique, and every step's `as:` names a persona;
-    * every step has narration (a `say`), and each `say`'s `%{name}` placeholders
-      and its `ui/1` bindings match one to one;
+    * every step of a documentation journey has narration (a `say`), and each
+      `say`'s `%{name}` placeholders and its `ui/1` bindings match one to one;
+    * a `back` names either a wizard form or, for browser history, both `to:` and
+      `anchor:`;
     * every binding a step names (`on:`, `{:row, binding}`, `expect record:`,
       `expect … subject:`) is
       bound by the world or by an earlier `submit … as:`, a `submit` never rebinds
@@ -21,11 +25,14 @@ defmodule AshJourneys.Verifiers.VerifyJourney do
   use Spark.Dsl.Verifier
 
   alias AshJourneys.Dsl.{
+    Back,
     Expect,
     Fill,
     Figure,
     Journey,
     OpenRow,
+    PrimaryAction,
+    Reveal,
     RowAction,
     Say,
     Step,
@@ -33,7 +40,7 @@ defmodule AshJourneys.Verifiers.VerifyJourney do
     World
   }
 
-  alias AshJourneys.{Info, Ir, Ui}
+  alias AshJourneys.{Info, Ir, Purpose, Ui}
   alias AshJourneys.Verifiers.Errors
 
   @placeholder ~r/%\{(\w+)\}/
@@ -91,8 +98,56 @@ defmodule AshJourneys.Verifiers.VerifyJourney do
           [err(dsl, journey, journey, [], "metadata must be JSON data: #{Exception.message(e)}")]
       end
 
-    locales ++ metadata
+    locales ++ metadata ++ purposes(dsl, journey)
   end
+
+  defp purposes(dsl, %Journey{purpose: purposes} = journey) do
+    known = Purpose.all()
+    name = inspect(journey.name)
+
+    empty =
+      if purposes == [],
+        do: [
+          err(dsl, journey, journey, [], """
+          journey #{name} declares no purpose; give it one or more of #{inspect(known)}, \
+          or leave `purpose` out for the default, [:docs]\
+          """)
+        ],
+        else: []
+
+    unknown =
+      for purpose <- Enum.uniq(purposes), purpose not in known do
+        err(dsl, journey, journey, [], """
+        journey #{name} declares purpose #{inspect(purpose)}, which is not a journey purpose; \
+        the purposes are #{inspect(known)}\
+        """)
+      end
+
+    repeated =
+      for {purpose, count} <- Enum.frequencies(purposes), count > 1 do
+        err(
+          dsl,
+          journey,
+          journey,
+          [],
+          "journey #{name} declares purpose #{inspect(purpose)} more than once"
+        )
+      end
+
+    kindless =
+      if docs?(journey) and is_nil(journey.kind),
+        do: [
+          err(dsl, journey, journey, [], """
+          journey #{name} is a documentation journey (its purposes include :docs) and names \
+          no kind; give it `kind :how_to` or `kind :tutorial`\
+          """)
+        ],
+        else: []
+
+    empty ++ unknown ++ repeated ++ kindless
+  end
+
+  defp docs?(%Journey{purpose: purposes}), do: :docs in purposes
 
   defp duplicates(dsl, journey, entities, kind) do
     entities
@@ -157,12 +212,12 @@ defmodule AshJourneys.Verifiers.VerifyJourney do
         ]
 
     narration =
-      if Enum.any?(step.narration, &match?(%Say{}, &1)),
+      if not docs?(journey) or Enum.any?(step.narration, &match?(%Say{}, &1)),
         do: [],
         else: [
           err(dsl, journey, step, path, """
           step #{inspect(step.name)} has no narration; give it a `say` that tells the reader what \
-          happens\
+          happens (a journey whose purposes include :docs is narrated)\
           """)
         ]
 
@@ -229,6 +284,36 @@ defmodule AshJourneys.Verifiers.VerifyJourney do
 
   defp entry(dsl, journey, path, %OpenRow{} = open_row, bound, _confirmed?),
     do: binding(dsl, journey, path, open_row, open_row.on, bound)
+
+  defp entry(dsl, journey, path, %entity{on: on} = step, bound, _confirmed?)
+       when entity in [PrimaryAction, Reveal],
+       do: binding(dsl, journey, path, step, on, bound)
+
+  defp entry(dsl, journey, path, %Back{} = back, _bound, _confirmed?) do
+    case back do
+      %Back{form: form, to: nil, anchor: nil} when is_binary(form) ->
+        []
+
+      %Back{form: nil, to: to, anchor: anchor} when to != nil and is_binary(anchor) ->
+        []
+
+      %Back{form: form} when is_binary(form) ->
+        [
+          err(dsl, journey, back, path, """
+          back #{inspect(form)} steps a wizard back; browser history is `back to: surface, \
+          anchor: "<table>.history"` without a form, so give one or the other\
+          """)
+        ]
+
+      %Back{} ->
+        [
+          err(dsl, journey, back, path, """
+          back needs a wizard form (`back "form"`) or, for browser history, both `to:` \
+          (the surface it returns to) and `anchor:` (its history anchor)\
+          """)
+        ]
+    end
+  end
 
   defp entry(dsl, journey, path, %Submit{as: name} = submit, bound, _confirmed?) do
     if name != nil and name in bound,

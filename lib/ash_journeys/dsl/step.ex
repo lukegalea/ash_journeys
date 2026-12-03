@@ -2,7 +2,8 @@ defmodule AshJourneys.Dsl.Step do
   @moduledoc """
   One step of a journey, taken by one persona. `body` holds what the step does and
   checks, in order (`open`, `row_action`, `fill`, `next_step`, `back`, `submit`,
-  `open_row`, `search`, `figure`, `expect`); `narration` holds what
+  `open_row`, `search`, `primary_action`, `reveal`, `select_card`, `tab`, `sort`,
+  `page`, `figure`, `expect`); `narration` holds what
   the documentation says about it (`say`, `note`).
   """
 
@@ -17,6 +18,12 @@ defmodule AshJourneys.Dsl.Step do
           | AshJourneys.Dsl.Submit.t()
           | AshJourneys.Dsl.OpenRow.t()
           | AshJourneys.Dsl.Search.t()
+          | AshJourneys.Dsl.PrimaryAction.t()
+          | AshJourneys.Dsl.Reveal.t()
+          | AshJourneys.Dsl.SelectCard.t()
+          | AshJourneys.Dsl.Tab.t()
+          | AshJourneys.Dsl.Sort.t()
+          | AshJourneys.Dsl.Page.t()
           | AshJourneys.Dsl.Figure.t()
           | AshJourneys.Dsl.Expect.t()
 

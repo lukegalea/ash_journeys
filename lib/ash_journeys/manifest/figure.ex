@@ -13,6 +13,11 @@ defmodule AshJourneys.Manifest.Figure do
       when it was captured.
     * `highlight`: the highlighted element's box in the figure's pixels,
       `%{x:, y:, width:, height:}`, or `nil` when the figure highlights nothing.
+    * `a11y`: in a run that captures evidence, the accessibility snapshot of
+      the figure's frame when it was captured (an
+      `AshJourneys.Manifest.Measurement` of kind `text`): what a reader would
+      hear of what the figure shows, in the page's locale. `nil`, and not
+      written, otherwise.
   """
 
   defstruct [
@@ -23,6 +28,7 @@ defmodule AshJourneys.Manifest.Figure do
     :width,
     :height,
     :highlight,
+    :a11y,
     settled: false
   ]
 
@@ -36,6 +42,7 @@ defmodule AshJourneys.Manifest.Figure do
           width: pos_integer() | nil,
           height: pos_integer() | nil,
           settled: boolean(),
-          highlight: bbox() | nil
+          highlight: bbox() | nil,
+          a11y: AshJourneys.Manifest.Measurement.t() | nil
         }
 end

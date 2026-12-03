@@ -162,6 +162,38 @@ defmodule AshJourneys.ManifestTest do
     end
   end
 
+  describe "a step's tour check" do
+    test "is optional: a manifest without it reads, and writes none", %{json: json} do
+      refute Enum.any?(json["steps"], &Map.has_key?(&1, "tour_checked"))
+      assert {:ok, manifest} = Manifest.from_json(json)
+      assert Enum.all?(manifest.steps, &(&1.tour_checked == nil))
+      refute Manifest.encode(manifest) =~ "tour_checked"
+    end
+
+    test "round-trips true and false", %{root: root, manifest: manifest} do
+      [first | rest] = manifest.steps
+
+      checked = %{
+        manifest
+        | steps: [%{first | tour_checked: true} | Enum.map(rest, &%{&1 | tour_checked: false})]
+      }
+
+      path = Manifest.write!(checked, root)
+      assert {:ok, ^checked} = Manifest.read(path)
+
+      assert [true | falses] = Enum.map(Manifest.to_json(checked)["steps"], & &1["tour_checked"])
+      assert Enum.all?(falses, &(&1 == false))
+    end
+
+    test "anything but a boolean is refused, with its path", %{json: json} do
+      for bad <- [nil, "true", 1, %{}] do
+        json = update_in(json, ["steps", Access.at(0)], &Map.put(&1, "tour_checked", bad))
+        assert {:error, [problem]} = Manifest.from_json(json)
+        assert problem =~ "manifest.steps[0].tour_checked: expected a boolean"
+      end
+    end
+  end
+
   describe "the run clock" do
     @started ~U[2026-12-02 09:00:00.123456Z]
     @finished ~U[2026-12-02 09:04:30.000000Z]

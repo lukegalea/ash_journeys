@@ -7,6 +7,11 @@ defmodule AshJourneys.Verifiers.VerifyReferences do
     * each row action it performs or names with `ui({:row_action, id})`, and each
       table it frames, is in the `AshA2ui.Manifest` of the surface the step's
       persona is on (`AshJourneys.Ir.step_surfaces/1`);
+    * each anchor a step acts through (`primary_action`, `reveal`, `select_card`,
+      `tab`, `sort`, `page`, and `back to: …, anchor: …`, on its `to` surface) is
+      in the `anchors` of that manifest as the surface declares it, and is of the
+      kind the step needs (`AshJourneys.Dsl.anchored_kinds/0`); an unknown anchor,
+      or one of another kind, is an error naming both;
     * each form it fills, walks or submits, each table it opens a row of or
       searches, each section and field it expects to see or frames, and each
       field, step, primary action and section it names with `ui/1`, is in that
@@ -35,11 +40,17 @@ defmodule AshJourneys.Verifiers.VerifyReferences do
     NextStep,
     Open,
     OpenRow,
+    Page,
+    PrimaryAction,
+    Reveal,
     RowAction,
     Say,
     Search,
+    SelectCard,
+    Sort,
     Step,
-    Submit
+    Submit,
+    Tab
   }
 
   alias AshJourneys.{Info, Ir, ProcessLookup, SurfaceLookup, Ui}
@@ -141,6 +152,24 @@ defmodule AshJourneys.Verifiers.VerifyReferences do
     end)
   end
 
+  defp body(at, %Back{form: nil, to: to, anchor: anchor} = back, _resource)
+       when is_atom(to) and to != nil and is_binary(anchor) do
+    case surface(at, back, to) do
+      [] -> anchored(%{at | surface: to}, back, "back to #{inspect(to)}", anchor, :history)
+      errors -> errors
+    end
+  end
+
+  # A `back` with neither a form nor both `to` and `anchor` is VerifyJourney's error.
+  defp body(_at, %Back{form: nil}, _resource), do: []
+
+  defp body(at, %entity{anchor: anchor} = step, _resource)
+       when entity in [PrimaryAction, Reveal, SelectCard, Tab, Sort, Page] do
+    name = entity |> Module.split() |> List.last() |> Macro.underscore()
+    kind = Map.fetch!(AshJourneys.Dsl.anchored_kinds(), String.to_existing_atom(name))
+    anchored(at, step, name, anchor, kind)
+  end
+
   defp body(at, %entity{form: form} = walk, _resource) when entity in [NextStep, Back] do
     what = if entity == NextStep, do: "next_step", else: "back"
 
@@ -215,6 +244,14 @@ defmodule AshJourneys.Verifiers.VerifyReferences do
     with {:ok, container} <- SurfaceLookup.container(manifest, container, surface),
          {:ok, _field} <- SurfaceLookup.field(container, name),
          do: []
+  end
+
+  # The anchor a step acts through is on the surface's declared manifest, and of
+  # the kind the step needs.
+  defp anchored(at, entity, what, anchor, kind) do
+    declared(at, entity, "#{what} #{inspect(anchor)}", fn manifest ->
+      with {:ok, _anchor} <- SurfaceLookup.anchor(manifest, anchor, kind, at.surface), do: []
+    end)
   end
 
   # Runs `check` on the surface's declared manifest: a list of errors already

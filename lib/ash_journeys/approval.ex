@@ -54,7 +54,7 @@ defmodule AshJourneys.Approval do
   mixes figures from two runs, and never records a hash its files do not have.
   """
 
-  alias AshJourneys.{CiJob, Info, Json, L10n, Lock, Manifest, Raster, Run}
+  alias AshJourneys.{CiJob, Info, Json, L10n, Lock, Manifest, Purpose, Raster, Run}
   alias AshJourneys.Manifest.{Figure, Step}
 
   @typedoc "How a figure compares with the approved run's."
@@ -82,7 +82,8 @@ defmodule AshJourneys.Approval do
   `mix ash_journeys.approve` passes `AshJourneys.CiJob.fetch/4`). It is called once,
   with the CI run id the run id names and the commit the run's manifests record.
   `opts[:manifest_opts]` are the `AshA2ui.Manifest` options the surfaces render
-  with, for resolving the journeys' labels (`check/4`).
+  with, for resolving the journeys' labels (`check/4`). `opts[:tours]` (off by
+  default) requires that the run checked the journeys' tours (`check/4`).
   """
   @spec approve(Path.t(), String.t(), Lock.declared(), keyword()) ::
           {:ok,
@@ -254,6 +255,8 @@ defmodule AshJourneys.Approval do
   `opts[:manifest_opts]` are the `AshA2ui.Manifest` options the surfaces render
   with, for the text checks. `texts: false` leaves the text checks (the texts are
   current, and in the run's language) out, for a caller that makes its own.
+  `tours: true` adds `tours_problems/2`: every step of the main persona on a surface
+  must record `tour_checked: true`, for a project whose runs check tours.
   """
   @spec check(Run.candidate(), Lock.declared(), Lock.t(), keyword()) :: [String.t()]
   def check(%{journey: journey, locale: locale} = candidate, declared, lock, opts \\ []) do
@@ -271,7 +274,9 @@ defmodule AshJourneys.Approval do
 
   @doc """
   Every reason the run `manifest`, whose figures are in `dir`, cannot be approved
-  against `declared` and `lock`, unprefixed. `check/4` is this for a candidate;
+  against `declared` and `lock`, unprefixed. A run of a journey whose purposes do
+  not include `:docs` is never approved: its one reason is
+  `AshJourneys.Purpose.refusal/1`'s. `check/4` is this for a candidate;
   `AshJourneys.Lock.verify/6` asks it of an approved run. Options are
   `check/4`'s.
   """
@@ -282,19 +287,49 @@ defmodule AshJourneys.Approval do
       nil ->
         ["no configured module declares journey #{manifest.journey}"]
 
-      %{ir: ir, hash: hash} = journey ->
-        manifest_opts = Keyword.get(opts, :manifest_opts, [])
-
-        texts =
-          if Keyword.get(opts, :texts, true) and manifest.locale in ir["locales"],
-            do:
-              texts_problems(manifest, journey, manifest_opts) ++
-                language_problems(manifest, journey, manifest_opts),
-            else: []
-
-        run_problems(manifest, ir, hash, lock) ++ steps_problems(manifest, ir, dir) ++ texts
+      %{ir: ir} = journey ->
+        case Purpose.refusal(ir) do
+          nil -> documentation_problems(manifest, dir, journey, lock, opts)
+          reason -> [reason]
+        end
     end
   end
+
+  # Why a run of a documentation journey cannot be approved.
+  defp documentation_problems(manifest, dir, %{ir: ir, hash: hash} = journey, lock, opts) do
+    manifest_opts = Keyword.get(opts, :manifest_opts, [])
+
+    texts =
+      if Keyword.get(opts, :texts, true) and manifest.locale in ir["locales"],
+        do:
+          texts_problems(manifest, journey, manifest_opts) ++
+            language_problems(manifest, journey, manifest_opts),
+        else: []
+
+    run_problems(manifest, ir, hash, lock) ++
+      steps_problems(manifest, ir, dir) ++
+      texts ++ if(Keyword.get(opts, :tours, false), do: tours_problems(manifest, ir), else: [])
+  end
+
+  @doc """
+  Every step of `ir`'s main persona (the first it declares) on a surface that
+  `manifest` does not record as `tour_checked: true`, one line each: a run that
+  did not check the tours a reader will be shown of it. `check/4` asks it with
+  `tours: true`. `[]` when every such step was checked.
+  """
+  @spec tours_problems(Manifest.t(), map()) :: [String.t()]
+  def tours_problems(%Manifest{steps: steps}, %{"personas" => [%{"name" => main} | _]} = ir) do
+    checked = Map.new(steps, &{&1.name, &1.tour_checked})
+
+    for %{"as" => ^main, "surface" => surface, "name" => name} <- ir["steps"],
+        surface != nil,
+        checked[name] != true do
+      "step #{name}: the run did not check its tour of surface #{surface} " <>
+        "(tour_checked is #{inspect(checked[name])}); run it with the tours checked"
+    end
+  end
+
+  def tours_problems(_manifest, _ir), do: []
 
   @doc """
   How the texts `manifest` recorded differ from what `journey`'s text resolves to
@@ -445,6 +480,8 @@ defmodule AshJourneys.Approval do
     * a step that expects a trace is measured only by its proof entry. The
       correlation id and span ids the runner recorded are diagnosis, neither needed
       nor read;
+    * no step is asked for a cursor window: the window is over the run's own
+      spans, and a runner against a deployment reads none;
     * a step the proof names must be one the run recorded, once, in the order the
       run recorded them, and no two steps share a correlation id;
     * the run must record `started_at` and `finished_at`, which the host sets from
@@ -631,7 +668,8 @@ defmodule AshJourneys.Approval do
         step.status != :passed && "#{step.status}#{if step.error, do: ": " <> step.error}",
         step.attempts != 1 &&
           "took #{step.attempts} attempts; only a pass on the first attempt is approvable",
-        step.cursor == nil && "recorded no cursor window, so its assertions were not measured",
+        (step.cursor == nil and trace == :recorded) &&
+          "recorded no cursor window, so its assertions were not measured",
         traced? && trace_problem(step, trace)
       ]
       |> Enum.filter(&is_binary/1)

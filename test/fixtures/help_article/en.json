@@ -1,0 +1,87 @@
+{
+  "component": "helpArticle",
+  "goal": "Their sign-in stops working.",
+  "id": "root",
+  "outcome": "Their access is revoked.",
+  "proof": "Every step passed on its first attempt in run ci-1, at commit 0123456789ab.",
+  "steps": [
+    {
+      "number": 1,
+      "text": [
+        [
+          {
+            "text": "The person who is leaving is still signed in."
+          }
+        ]
+      ]
+    },
+    {
+      "figures": [
+        {
+          "alt": "Open People and find the person who is leaving.",
+          "height": 30,
+          "src": "/figures/a4604f22b8220b57b44677cce82b4fa6fd51d34a41df0ae053154e70d954ffaf.png",
+          "width": 40
+        }
+      ],
+      "number": 2,
+      "text": [
+        [
+          {
+            "text": "Open "
+          },
+          {
+            "strong": true,
+            "text": "People"
+          },
+          {
+            "text": " and find the person who is leaving."
+          }
+        ]
+      ]
+    },
+    {
+      "figures": [
+        {
+          "alt": "Choose Deactivate.",
+          "height": 30,
+          "src": "/figures/a4604f22b8220b57b44677cce82b4fa6fd51d34a41df0ae053154e70d954ffaf.png",
+          "width": 40
+        }
+      ],
+      "notes": [
+        {
+          "kind": "warning",
+          "label": "Warning",
+          "text": "The next thing they do in the app sends them to sign in."
+        }
+      ],
+      "number": 3,
+      "text": [
+        [
+          {
+            "text": "Choose "
+          },
+          {
+            "strong": true,
+            "text": "Deactivate"
+          },
+          {
+            "text": "."
+          }
+        ]
+      ]
+    },
+    {
+      "number": 4,
+      "text": [
+        [
+          {
+            "text": "If they try the app again, they are sent to sign in."
+          }
+        ]
+      ]
+    }
+  ],
+  "title": "Revoke a leaver's access"
+}
