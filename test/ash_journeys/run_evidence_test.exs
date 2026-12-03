@@ -189,6 +189,52 @@ defmodule AshJourneys.RunEvidenceTest do
       assert Enum.any?(problems, &(&1 =~ "sorted list"))
     end
 
+    test "an interaction through an anchor records the anchor and its effect", %{
+      captured: captured
+    } do
+      sorted = %{
+        "node" => 1,
+        "type" => "sort",
+        "surface" => "assets",
+        "anchor" => "assets.sort.name",
+        "status" => "performed",
+        "effect" => %{
+          "kind" => "state",
+          "path" => "/query/sort",
+          "before" => "null",
+          "after" => ~s({"dir":"desc","field":"name"})
+        }
+      }
+
+      back = %{
+        "node" => 2,
+        "type" => "back",
+        "surface" => "assets",
+        "anchor" => "assets.history",
+        "status" => "performed",
+        "effect" => %{"kind" => "restored", "before" => "", "after" => "/assets"}
+      }
+
+      json = step_json(captured, &put_in(&1, ["interactions"], [sorted, back]))
+      assert {:ok, manifest} = Manifest.from_json(json)
+      assert hd(manifest.steps).interactions == [sorted, back]
+      assert Manifest.from_json(Manifest.to_json(manifest)) == {:ok, manifest}
+
+      for {effect, message} <- [
+            {%{"kind" => "moved", "after" => "x"}, "effect.kind: expected state, revealed"},
+            {%{"kind" => "state"}, "effect.after"},
+            {%{"kind" => "state", "after" => 2}, "effect.after: expected a string"},
+            {%{"kind" => "state", "after" => "x", "seen" => "y"}, "effect"},
+            {"state", "effect: expected an object"}
+          ] do
+        json =
+          step_json(captured, &put_in(&1, ["interactions"], [%{sorted | "effect" => effect}]))
+
+        assert {:error, [problem]} = Manifest.from_json(json)
+        assert problem =~ message
+      end
+    end
+
     test "an interaction, expectation or audit entry of no known shape", %{captured: captured} do
       json =
         step_json(
