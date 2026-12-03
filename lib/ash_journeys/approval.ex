@@ -48,7 +48,8 @@ defmodule AshJourneys.Approval do
   records their exact hashes and the CI job the run came from. A candidate is
   **kept** instead, leaving the approved run in place, when that run already
   proves the same declaration on the same build, the lock records the CI job it
-  came from, and every figure's raster matches it within the lock's tolerance:
+  came from, with `tours: true` it checked its tours (`tours_problems/2`), and
+  every figure's raster matches it within the lock's tolerance:
   re-shooting an unchanged journey then changes no committed file. A run that
   resolved any text differently is approved whole instead. Approval never
   mixes figures from two runs, and never records a hash its files do not have.
@@ -94,7 +95,8 @@ defmodule AshJourneys.Approval do
          {:ok, candidates} <- Run.load(root, run_id),
          {:ok, ci} <- approvable(run_id, candidates, declared, lock, opts) do
       build = candidates |> hd() |> Map.fetch!(:manifest) |> build()
-      results = Enum.map(candidates, &decide(root, &1, lock, build))
+      tours? = Keyword.get(opts, :tours, false)
+      results = Enum.map(candidates, &decide(root, &1, lock, build, declared, tours?))
       journeys = Enum.reduce(results, lock.journeys, &record(root, &1, ci, &2))
       Lock.write!(%{lock | browser: lock.browser || build, journeys: journeys}, root)
 
@@ -167,15 +169,17 @@ defmodule AshJourneys.Approval do
            "one CI job tests one commit"
        ]}
 
-  defp decide(root, candidate, lock, build) do
+  defp decide(root, candidate, lock, build, declared, tours?) do
     manifest = candidate.manifest
     figures = compare(root, candidate, lock)
     approved = get_in(lock.journeys, [manifest.journey, manifest.locale])
+    approved_manifest = approved && approved_manifest(root, manifest)
 
     kept? =
       approved != nil and approved.hash == manifest.declaration_hash and approved.browser == build and
         CiJob.problems(approved.ci, approved.run) == [] and
-        same_texts?(root, manifest) and
+        same_texts?(approved_manifest, manifest) and
+        checked_tours?(approved_manifest, declared[manifest.journey], tours?) and
         Enum.all?(figures, fn {_key, comparison} -> unchanged?(comparison) end)
 
     %{
@@ -187,14 +191,27 @@ defmodule AshJourneys.Approval do
     }
   end
 
-  defp same_texts?(root, manifest) do
+  # The approved run's manifest, or `nil` when it does not read.
+  defp approved_manifest(root, manifest) do
     dir = Lock.approved_dir(root, manifest.locale, manifest.journey)
 
     case Manifest.read(Path.join(dir, Manifest.file_name())) do
-      {:ok, approved} -> approved.texts == manifest.texts
-      {:error, _problems} -> false
+      {:ok, approved} -> approved
+      {:error, _problems} -> nil
     end
   end
+
+  defp same_texts?(%Manifest{texts: texts}, manifest), do: texts == manifest.texts
+  defp same_texts?(nil, _manifest), do: false
+
+  # With `tours: true`, the approved run is kept only when it checked its tours too: a
+  # run approved before tours were checked is replaced by one that checked them, even
+  # with the same figures, or a reader's tour would rest on a run that never played it.
+  defp checked_tours?(_approved, _journey, false), do: true
+  defp checked_tours?(_approved, nil, true), do: false
+
+  defp checked_tours?(%Manifest{} = approved, %{ir: ir}, true),
+    do: tours_problems(approved, ir) == []
 
   defp unchanged?(:unchanged), do: true
   defp unchanged?({:within_tolerance, _diff}), do: true
