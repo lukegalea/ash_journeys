@@ -33,6 +33,11 @@ defmodule Mix.Tasks.AshJourneys.Approve do
 
   Review the changes first with `mix ash_journeys.impact <run-id>`.
 
+  With `config :ash_journeys, tours: true`, a run is approved only when it checked
+  the tours a reader will be shown (`AshJourneys.Approval.tours_problems/2`): every
+  step of the main persona on a surface records `tour_checked: true`. Set it in a
+  project whose journey runs check tours.
+
   When `config :ash_journeys, manuals: [...]` names manuals, it then lists each
   manual and locale whose PDF the approval made stale
   (`AshJourneys.Manual.Lock.stale/3`): it does not render them. Run
@@ -65,7 +70,12 @@ defmodule Mix.Tasks.AshJourneys.Approve do
           )
       end
 
-    case Approval.approve(File.cwd!(), run_id, declared, ci: &CiJob.fetch(&1, &2, job)) do
+    tours = Application.get_env(:ash_journeys, :tours, false) == true
+
+    case Approval.approve(File.cwd!(), run_id, declared,
+           ci: &CiJob.fetch(&1, &2, job),
+           tours: tours
+         ) do
       {:ok, report} ->
         Mix.shell().info(format(report))
         stale_manuals(File.cwd!())

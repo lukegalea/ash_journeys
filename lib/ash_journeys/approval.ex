@@ -82,7 +82,8 @@ defmodule AshJourneys.Approval do
   `mix ash_journeys.approve` passes `AshJourneys.CiJob.fetch/4`). It is called once,
   with the CI run id the run id names and the commit the run's manifests record.
   `opts[:manifest_opts]` are the `AshA2ui.Manifest` options the surfaces render
-  with, for resolving the journeys' labels (`check/4`).
+  with, for resolving the journeys' labels (`check/4`). `opts[:tours]` (off by
+  default) requires that the run checked the journeys' tours (`check/4`).
   """
   @spec approve(Path.t(), String.t(), Lock.declared(), keyword()) ::
           {:ok,
@@ -254,6 +255,8 @@ defmodule AshJourneys.Approval do
   `opts[:manifest_opts]` are the `AshA2ui.Manifest` options the surfaces render
   with, for the text checks. `texts: false` leaves the text checks (the texts are
   current, and in the run's language) out, for a caller that makes its own.
+  `tours: true` adds `tours_problems/2`: every step of the main persona on a surface
+  must record `tour_checked: true`, for a project whose runs check tours.
   """
   @spec check(Run.candidate(), Lock.declared(), Lock.t(), keyword()) :: [String.t()]
   def check(%{journey: journey, locale: locale} = candidate, declared, lock, opts \\ []) do
@@ -303,8 +306,30 @@ defmodule AshJourneys.Approval do
             language_problems(manifest, journey, manifest_opts),
         else: []
 
-    run_problems(manifest, ir, hash, lock) ++ steps_problems(manifest, ir, dir) ++ texts
+    run_problems(manifest, ir, hash, lock) ++
+      steps_problems(manifest, ir, dir) ++
+      texts ++ if(Keyword.get(opts, :tours, false), do: tours_problems(manifest, ir), else: [])
   end
+
+  @doc """
+  Every step of `ir`'s main persona (the first it declares) on a surface that
+  `manifest` does not record as `tour_checked: true`, one line each: a run that
+  did not check the tours a reader will be shown of it. `check/4` asks it with
+  `tours: true`. `[]` when every such step was checked.
+  """
+  @spec tours_problems(Manifest.t(), map()) :: [String.t()]
+  def tours_problems(%Manifest{steps: steps}, %{"personas" => [%{"name" => main} | _]} = ir) do
+    checked = Map.new(steps, &{&1.name, &1.tour_checked})
+
+    for %{"as" => ^main, "surface" => surface, "name" => name} <- ir["steps"],
+        surface != nil,
+        checked[name] != true do
+      "step #{name}: the run did not check its tour of surface #{surface} " <>
+        "(tour_checked is #{inspect(checked[name])}); run it with the tours checked"
+    end
+  end
+
+  def tours_problems(_manifest, _ir), do: []
 
   @doc """
   How the texts `manifest` recorded differ from what `journey`'s text resolves to

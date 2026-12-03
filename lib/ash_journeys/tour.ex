@@ -58,6 +58,14 @@ defmodule AshJourneys.Tour do
   or goes back in the browser's history) has `anchor: nil`: its text is shown
   without an element.
 
+  ## Before a run proves it
+
+  `for_declaration/4` is the tour the declaration gives now, with the texts the
+  journey resolves to now and no proof. It is for the run that checks tours
+  (`ash_browser_tests`): the run that approves a new or changed journey must check
+  the tours it will prove, and the lock cannot give them yet. A reader is shown
+  `for_surface/6`'s tour only.
+
   A step whose target has no anchor refuses the whole tour (`:unanchored`): the
   surface no longer has the target, the manifest names no selector for it, or the
   selector uses an attribute none of the surface's locators names. A step is
@@ -67,14 +75,18 @@ defmodule AshJourneys.Tour do
   Nothing here plays a tour or names a player's types.
   """
 
-  alias AshJourneys.{Index, Info, Lock, SurfaceLookup}
+  alias AshJourneys.{Index, Info, L10n, Lock, SurfaceLookup}
 
   # The body node types that act on the surface the persona is on (`AshJourneys.Index`).
   @acts ~w(row_action fill next_step back submit open_row search) ++
           ~w(primary_action reveal select_card tab sort page)
 
-  @typedoc "Why a journey has no tour of a surface: `AshJourneys.Lock.verify/6`'s refusals, and the tour's own."
-  @type refusal :: Lock.refusal() | :no_steps | :unanchored
+  @typedoc """
+  Why a journey has no tour of a surface: `AshJourneys.Lock.verify/6`'s refusals,
+  and the tour's own. `:untranslated` is `for_declaration/4`'s only: the journey's
+  text does not resolve in the locale.
+  """
+  @type refusal :: Lock.refusal() | :no_steps | :unanchored | :untranslated
 
   @typedoc "The element a step acts on (see the moduledoc)."
   @type anchor :: %{
@@ -98,14 +110,15 @@ defmodule AshJourneys.Tour do
   @typedoc """
   A journey's tour of one surface in one locale. `title` and `outcome` are the
   journey's, as the approved run recorded them; `proof` is the approved run
-  (`t:AshJourneys.Index.proof/0`); `persona` is the main persona.
+  (`t:AshJourneys.Index.proof/0`), or `nil` for `for_declaration/4`'s tour;
+  `persona` is the main persona.
   """
   @type t :: %{
           journey: String.t(),
           surface: String.t(),
           locale: String.t(),
           persona: String.t(),
-          proof: Index.proof(),
+          proof: Index.proof() | nil,
           title: String.t(),
           outcome: String.t() | nil,
           steps: [step()],
@@ -134,6 +147,39 @@ defmodule AshJourneys.Tour do
 
       %{status: refusal, reasons: reasons} ->
         {:error, refusal, reasons}
+    end
+  end
+
+  @doc """
+  `journey`'s tour of `surface` in `locale` as its declaration gives it now,
+  whether or not an approved run proves it (see "Before a run proves it"). The
+  steps and anchors are `for_surface/6`'s; the texts are what the journey's text
+  resolves to now in `locale` (`AshJourneys.L10n.texts/3`), and `proof` is `nil`.
+  Options: `:manifest_opts`, as `for_surface/6`'s. Refused as `:no_steps` and
+  `:unanchored` as `for_surface/6` is, and `:untranslated` when the texts do not
+  resolve.
+  """
+  @spec for_declaration(Index.journey(), atom() | String.t(), String.t(), keyword()) ::
+          {:ok, t()} | {:error, :no_steps | :unanchored | :untranslated, [String.t()]}
+  def for_declaration(%{ir: ir} = journey, surface, locale, opts \\ []) do
+    manifest_opts = Keyword.get(opts, :manifest_opts, [])
+
+    case L10n.texts(journey, locale, manifest_opts) do
+      {:ok, texts} ->
+        guide = %{
+          id: ir["id"],
+          locale: locale,
+          proof: nil,
+          title: texts["title"],
+          outcome: texts["outcome"],
+          steps:
+            Enum.map(ir["steps"], &%{name: &1["name"], narration: Index.narration(&1, texts)})
+        }
+
+        tour(guide, journey, to_string(surface), manifest_opts)
+
+      {:error, problems} ->
+        {:error, :untranslated, problems}
     end
   end
 

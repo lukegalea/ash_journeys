@@ -153,6 +153,46 @@ defmodule AshJourneys.ApprovalTest do
     end
   end
 
+  describe "with tours: true, a run that checks tours" do
+    defp checked(manifest, names) do
+      Enum.reduce(names, manifest, fn name, manifest ->
+        Runs.step(manifest, name, &%{&1 | tour_checked: true})
+      end)
+    end
+
+    test "is refused unless every step of the main persona on a surface checked its tour", %{
+      root: root,
+      declared: declared
+    } do
+      # The leaver's steps are not the main persona's; one of the admin's is unchecked.
+      Runs.write!(root, declared, "ci-1", @journey, "en", edit: &checked(&1, ["find_the_person"]))
+
+      assert {:error, problems} =
+               Approval.approve(root, "ci-1", declared, ci: Runs.ci(), tours: true)
+
+      assert problems == [
+               "#{@journey}/en: step deactivate: the run did not check its tour of surface " <>
+                 "people (tour_checked is nil); run it with the tours checked"
+             ]
+
+      refute File.exists?(Lock.path(root))
+    end
+
+    test "is approved when every one of them did", %{root: root, declared: declared} do
+      Runs.write!(root, declared, "ci-1", @journey, "en",
+        edit: &checked(&1, ["find_the_person", "deactivate"])
+      )
+
+      assert {:ok, _report} =
+               Approval.approve(root, "ci-1", declared, ci: Runs.ci(), tours: true)
+    end
+
+    test "is not asked of a run without the option", %{root: root, declared: declared} do
+      Runs.write!(root, declared, "ci-1", @journey, "en")
+      assert {:ok, _report} = Approval.approve(root, "ci-1", declared, ci: Runs.ci())
+    end
+  end
+
   describe "approve refuses, and writes nothing, for" do
     test "a failing run", context do
       refuses(context, &%{&1 | status: :failed}, "the run failed")
