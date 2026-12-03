@@ -27,12 +27,12 @@ defmodule AshJourneys.Manifest do
     * `status`: `:passed`, `:failed` or `:errored`.
     * `steps`: one `AshJourneys.Manifest.Step` per declared step, in order.
     * `started_at`, `finished_at`: when the run began and finished, as UTC
-      `DateTime`s, or `nil`. Optional, and written only when set, so a manifest
-      without them reads and writes as it did before they existed. On a run in a
-      seeded world they are the runner's clock, and informational. An `:operated`
-      run is dated by the deployment it ran against: the host sets them from its
-      own clock before it judges the run (`AshJourneys.Approval.steps_problems/4`),
-      which refuses an operated run without them.
+      `DateTime`s, or `nil`. Written only when set, so a manifest without them
+      reads and writes as it did before they existed. On a run in a seeded world
+      they are optional, the runner's clock, and informational. An `:operated` run
+      must record them, and is dated by the deployment it ran against: the host
+      sets them from its own clock before it judges the run
+      (`AshJourneys.Approval.steps_problems/4`).
 
   What a run that captures evidence adds (all optional, and written only when
   set, so a manifest without them reads and writes as it did before they
@@ -310,7 +310,9 @@ defmodule AshJourneys.Manifest do
     problems =
       problems ++
         figures_outside_a_seeded_world(manifest) ++
-        captured_outside_a_seeded_world(manifest) ++ clock_problems(map, manifest)
+        captured_outside_a_seeded_world(manifest) ++
+        clock_problems(map, manifest) ++
+        undated_operated_run(manifest)
 
     if problems == [], do: {:ok, manifest}, else: {:error, problems}
   end
@@ -323,6 +325,18 @@ defmodule AshJourneys.Manifest do
   end
 
   defp figures_outside_a_seeded_world(_manifest), do: []
+
+  defp undated_operated_run(%__MODULE__{
+         environment: :operated,
+         started_at: nil,
+         finished_at: nil
+       }),
+       do: [
+         "manifest: an :operated run records started_at and finished_at; it is dated by its " <>
+           "deployment's clock"
+       ]
+
+  defp undated_operated_run(_manifest), do: []
 
   # An operated run's pages show a deployment's people's data: like a figure, a
   # snapshot of them comes only from a seeded world.

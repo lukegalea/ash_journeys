@@ -394,7 +394,9 @@ window, which is over the run's own spans: a runner against a deployment reads
 none. A step that expects a process task (`expect task:`) is measured by the
 `tasks` the manifest records, and a runner against a deployment records none, so
 the host records what the deployment found before it judges the run. A proof is
-taken only for an `:operated` run. Finding the audit rows, and deciding what a
+taken only for an `:operated` run, and an `:operated` run is judged only with one:
+without `proof:`, each step that expects a trace is unmeasured. An `:operated`
+manifest without `started_at` and `finished_at` does not read. Finding the audit rows, and deciding what a
 passing operated run is evidence of, are the host's.
 
 ## Documentation pages and translation
