@@ -293,6 +293,51 @@ defmodule AshJourneys.TourTest do
     end
   end
 
+  describe "before a run proves it" do
+    test "the declaration's tour, with the texts it resolves to now and no proof", %{
+      root: root,
+      declared: declared
+    } do
+      journey = declared[@journey]
+      lock = approve!(root, declared, [{@journey, "en"}])
+      {:ok, proven} = Tour.for_surface(root, lock, journey, :people, "en")
+
+      # No lock at all: the run that would approve the journey checks this tour.
+      assert {:ok, tour} = Tour.for_declaration(journey, :people, "en")
+      assert tour.proof == nil
+      assert Map.delete(tour, :proof) == Map.delete(proven, :proof)
+
+      assert {:ok, %{title: "Révoquer l'accès d'une personne qui part"}} =
+               Tour.for_declaration(journey, "people", "fr")
+    end
+
+    test "refuses as the proven tour does: no steps, or a target gone from the surface", %{
+      declared: declared
+    } do
+      assert {:error, :no_steps, [_reason]} =
+               Tour.for_declaration(declared[@journey], :home, "en")
+
+      journey =
+        sample("""
+        step :add, as: :admin do
+          open :people
+          fill "form.create", email: "new@example.com"
+          say "Add them."
+        end
+        """)["sample"]
+
+      assert {:ok, %{steps: [_add]}} = Tour.for_declaration(journey, :people, "en")
+
+      Application.put_env(:ash_journeys, :people_ui, AshJourneys.Test.RenamedMember)
+
+      assert Tour.for_declaration(journey, :people, "en") ==
+               {:error, :unanchored,
+                [
+                  ~s|step add on surface "people": surface :people has no form "form.create" (it has [])|
+                ]}
+    end
+  end
+
   describe "no tour" do
     test "of a surface the main persona takes no step on", %{root: root, declared: declared} do
       lock = approve!(root, declared, [{@journey, "en"}])

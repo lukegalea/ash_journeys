@@ -374,10 +374,7 @@ defmodule AshJourneys.Index do
       name: name,
       as: step["as"],
       surface: step["surface"],
-      narration:
-        step["narration"]
-        |> Enum.with_index(1)
-        |> Enum.map(fn {item, n} -> narration(item, texts, "#{name}.narration.#{n}", name) end),
+      narration: narration(step, texts),
       figures:
         for %{"type" => "figure", "name" => figure} <- step["body"] do
           approved = Map.fetch!(entry.figures, Manifest.figure_key(name, figure))
@@ -390,6 +387,15 @@ defmodule AshJourneys.Index do
           }
         end
     }
+  end
+
+  @doc false
+  # A step's narration, in `t:step/0`'s shape, from `texts` keyed as a run records them.
+  @spec narration(map(), %{String.t() => String.t()}) :: [map()]
+  def narration(%{"name" => name, "narration" => narration}, texts) do
+    narration
+    |> Enum.with_index(1)
+    |> Enum.map(fn {item, n} -> narration(item, texts, "#{name}.narration.#{n}", name) end)
   end
 
   defp narration(%{"type" => "say", "bindings" => bindings}, texts, key, step) do
