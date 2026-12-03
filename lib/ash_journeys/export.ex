@@ -20,6 +20,10 @@ defmodule AshJourneys.Export do
 
   These are `AshJourneys.Lock.verify/6`'s refusals.
 
+  A journey whose purposes do not include `:docs` (`AshJourneys.Purpose`) is never
+  published. It does not stop the export: it is left out, and named in `left_out`
+  with the reason, so a page is never dropped without saying so.
+
   ## A page
 
   Front matter (the title, the goal as the description, and the journey, kind,
@@ -39,15 +43,20 @@ defmodule AshJourneys.Export do
   is the approved file's bytes.
   """
 
-  alias AshJourneys.{Info, L10n, Lock, Manifest, Raster}
+  alias AshJourneys.{Info, L10n, Lock, Manifest, Purpose, Raster}
 
   @capture_mask {255, 0, 255}
   @neutral {209, 213, 219}
 
-  @typedoc "Pages and figures to write: `path`s are relative to the output directories."
+  @typedoc """
+  Pages and figures to write (`path`s are relative to the output directories), and
+  the journeys left out because they are not documentation journeys, each with its
+  reason.
+  """
   @type t :: %{
           pages: [%{path: String.t(), markdown: String.t()}],
-          figures: [%{file: String.t(), bytes: binary()}]
+          figures: [%{file: String.t(), bytes: binary()}],
+          left_out: [%{journey: String.t(), reason: String.t()}]
         }
 
   @doc "The colour a capture paints masked regions in (Playwright's default, magenta)."
@@ -69,8 +78,11 @@ defmodule AshJourneys.Export do
   @spec pages(Path.t(), Lock.declared(), keyword()) :: {:ok, t()} | {:error, [String.t()]}
   def pages(root, declared, opts \\ []) do
     with {:ok, lock} <- Lock.read(root) do
+      {documented, left_out} =
+        declared |> Enum.sort() |> Enum.split_with(fn {_id, %{ir: ir}} -> Purpose.docs?(ir) end)
+
       units =
-        for {id, journey} <- Enum.sort(declared),
+        for {id, journey} <- documented,
             locale <- journey.ir["locales"],
             do: {id, journey, locale}
 
@@ -81,7 +93,9 @@ defmodule AshJourneys.Export do
           {:ok,
            %{
              pages: Enum.map(built, & &1.page),
-             figures: built |> Enum.flat_map(& &1.figures) |> Enum.uniq_by(& &1.file)
+             figures: built |> Enum.flat_map(& &1.figures) |> Enum.uniq_by(& &1.file),
+             left_out:
+               for({id, %{ir: ir}} <- left_out, do: %{journey: id, reason: Purpose.refusal(ir)})
            }}
 
         {:error, problems} ->

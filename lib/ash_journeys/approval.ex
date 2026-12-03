@@ -54,7 +54,7 @@ defmodule AshJourneys.Approval do
   mixes figures from two runs, and never records a hash its files do not have.
   """
 
-  alias AshJourneys.{CiJob, Info, Json, L10n, Lock, Manifest, Raster, Run}
+  alias AshJourneys.{CiJob, Info, Json, L10n, Lock, Manifest, Purpose, Raster, Run}
   alias AshJourneys.Manifest.{Figure, Step}
 
   @typedoc "How a figure compares with the approved run's."
@@ -271,7 +271,9 @@ defmodule AshJourneys.Approval do
 
   @doc """
   Every reason the run `manifest`, whose figures are in `dir`, cannot be approved
-  against `declared` and `lock`, unprefixed. `check/4` is this for a candidate;
+  against `declared` and `lock`, unprefixed. A run of a journey whose purposes do
+  not include `:docs` is never approved: its one reason is
+  `AshJourneys.Purpose.refusal/1`'s. `check/4` is this for a candidate;
   `AshJourneys.Lock.verify/6` asks it of an approved run. Options are
   `check/4`'s.
   """
@@ -282,18 +284,26 @@ defmodule AshJourneys.Approval do
       nil ->
         ["no configured module declares journey #{manifest.journey}"]
 
-      %{ir: ir, hash: hash} = journey ->
-        manifest_opts = Keyword.get(opts, :manifest_opts, [])
-
-        texts =
-          if Keyword.get(opts, :texts, true) and manifest.locale in ir["locales"],
-            do:
-              texts_problems(manifest, journey, manifest_opts) ++
-                language_problems(manifest, journey, manifest_opts),
-            else: []
-
-        run_problems(manifest, ir, hash, lock) ++ steps_problems(manifest, ir, dir) ++ texts
+      %{ir: ir} = journey ->
+        case Purpose.refusal(ir) do
+          nil -> documentation_problems(manifest, dir, journey, lock, opts)
+          reason -> [reason]
+        end
     end
+  end
+
+  # Why a run of a documentation journey cannot be approved.
+  defp documentation_problems(manifest, dir, %{ir: ir, hash: hash} = journey, lock, opts) do
+    manifest_opts = Keyword.get(opts, :manifest_opts, [])
+
+    texts =
+      if Keyword.get(opts, :texts, true) and manifest.locale in ir["locales"],
+        do:
+          texts_problems(manifest, journey, manifest_opts) ++
+            language_problems(manifest, journey, manifest_opts),
+        else: []
+
+    run_problems(manifest, ir, hash, lock) ++ steps_problems(manifest, ir, dir) ++ texts
   end
 
   @doc """

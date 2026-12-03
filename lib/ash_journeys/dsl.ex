@@ -405,10 +405,21 @@ defmodule AshJourneys.Dsl do
     schema: [
       name: [type: :atom, required: true, doc: "The journey's id."],
       version: [type: :pos_integer, required: true, doc: "Bumped when the claim changes."],
+      purpose: [
+        type: {:wrap_list, :atom},
+        default: [:docs],
+        doc: """
+        What the journey is for: `:docs`, `:acceptance` and/or `:regression`
+        (`AshJourneys.Purpose`). Only a journey whose purposes include `:docs` needs a
+        `kind` and narration, and is approved and published.
+        """
+      ],
       kind: [
         type: {:in, [:tutorial, :how_to]},
-        required: true,
-        doc: "The Diátaxis kind of page it becomes."
+        doc: """
+        The Diátaxis kind of page it becomes. Required when its purposes include
+        `:docs`.
+        """
       ],
       title: [type: :string, required: true, doc: "The msgid of its title."],
       goal: [type: :string, required: true, doc: "The msgid of what the persona achieves."],

@@ -94,6 +94,18 @@ defmodule AshJourneys.Ir do
   "primary_action", "table" => table}` and `%{"type" => "section", "section" =>
   id}`, each with its `"surface"`.
 
+  ## Purposes
+
+  A journey's purposes (`AshJourneys.Purpose`) are in the IR only when they are not
+  the default, `[:docs]`, as `"purpose"`: strings, in the order `:docs`,
+  `:acceptance`, `:regression`, whatever order the declaration wrote them in.
+
+      "purpose" => ["acceptance", "regression"]
+
+  A journey whose purposes do not include `:docs` may name no `kind`, and then its
+  IR has no `"kind"`. A documentation journey always names one, so every IR made
+  before purposes existed is made the same now, byte for byte.
+
   ## Process tasks
 
   An `expect` with `task:` adds a `task` node after the expect node (and after its
@@ -121,7 +133,7 @@ defmodule AshJourneys.Ir do
     World
   }
 
-  alias AshJourneys.Ui
+  alias AshJourneys.{Purpose, Ui}
 
   @format 1
 
@@ -141,7 +153,6 @@ defmodule AshJourneys.Ir do
       "format" => @format,
       "id" => Atom.to_string(journey.name),
       "version" => journey.version,
-      "kind" => Atom.to_string(journey.kind),
       "title" => journey.title,
       "goal" => journey.goal,
       "outcome" => journey.outcome,
@@ -152,7 +163,15 @@ defmodule AshJourneys.Ir do
       "world" => world(journey.world),
       "steps" => Enum.map(step_surfaces(journey), fn {step, surface} -> step(step, surface) end)
     }
+    |> put_present("kind", journey.kind && Atom.to_string(journey.kind))
+    |> put_present("purpose", Purpose.ir(journey.purpose))
   end
+
+  # Purposes, and a kind, came after the first journeys were approved: each is in the
+  # IR only when the journey has one that is not the default, so the IR of every
+  # journey approved before them is unchanged.
+  defp put_present(ir, _key, nil), do: ir
+  defp put_present(ir, key, value), do: Map.put(ir, key, value)
 
   @doc "The RFC 8785 canonical JSON of an IR."
   @spec canonical_json(t()) :: String.t()

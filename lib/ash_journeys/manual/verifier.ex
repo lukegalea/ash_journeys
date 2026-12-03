@@ -6,7 +6,8 @@ defmodule AshJourneys.Manual.Verifier do
     * manual ids are unique in the module;
     * a manual holds at least one journey, each once, and is made in at least one
       locale;
-    * every journey it holds is declared by a configured module;
+    * every journey it holds is declared by a configured module, and is a
+      documentation journey (its purposes include `:docs`, `AshJourneys.Purpose`);
     * every journey it holds declares every locale the manual is made in;
     * every persona its journeys name has exactly one label, and every label names
       one of those personas;
@@ -74,6 +75,16 @@ defmodule AshJourneys.Manual.Verifier do
                 "config :ash_journeys, journeys: [...] declares"
             )
 
+    not_docs =
+      for {_module, journey} <- known,
+          :docs not in journey.purpose,
+          do:
+            error.(
+              "holds journey #{inspect(journey.name)}, which is not a documentation journey " <>
+                "(its purposes are #{inspect(journey.purpose)}); a manual holds only journeys " <>
+                "whose purposes include :docs"
+            )
+
     locales =
       for {_module, journey} <- known,
           locale <- manual.locales,
@@ -86,7 +97,8 @@ defmodule AshJourneys.Manual.Verifier do
 
     empty ++
       repeated ++
-      unknown ++ locales ++ personas(dsl_state, manual, known, error) ++ backends(known, error)
+      unknown ++
+      not_docs ++ locales ++ personas(dsl_state, manual, known, error) ++ backends(known, error)
   end
 
   defp personas(dsl_state, manual, known, error) do
