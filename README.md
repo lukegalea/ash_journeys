@@ -296,6 +296,40 @@ same declaration on the same build, with every figure unchanged in that sense,
 `approve` keeps it as it is, so re-shooting an unchanged journey changes no committed
 file.
 
+## Evidence capture and kept runs
+
+A runner may also capture evidence of each step, for an acceptance check that
+reads runs after the fact. Every key it adds is optional, written only by a run
+that captures, and absent from every manifest written before, so an approved
+manifest reads, and hashes, exactly as it did.
+
+A capturing run records `capture` (what it captured), `tree` (the full commit
+SHA, the git tree SHA and whether the checkout was clean) and, when the host names
+one, `stack`. Each step it ran records `snapshot` (the page's path, the
+accessibility snapshot of the step's surface region, and the A2UI data model the
+renderer held for it), `interactions` (each one attempted, by its index in the
+step's IR `body`, with its target under the IR's own key and the record it acted
+on), `expectations` (each `expect`, `shows` and `task` node: passed, failed or not
+run) and `audit` (the audit rows the host proved each action by). Each figure
+records `a11y`, the accessibility snapshot of its frame.
+
+Every captured value is an `AshJourneys.Manifest.Measurement`: measured, or
+unmeasured with a reason. Absent, unmeasured and empty are never confused:
+`Measurement.presence/1` tells them apart. A measured value is redacted of
+token-shaped values before it is written, and is at most `Measurement.max_bytes/0`
+bytes; a larger one is unmeasured (`too_large`), never cut. A manifest with a
+measured value over the bound, or with a token-shaped value left in one, does not
+read. An `:operated` run captures nothing.
+
+`AshJourneys.RunEvidence.classify/1` says whether a run is evidence and why not:
+only a first attempt (no retry, no step with more than one attempt) from a known,
+clean tree that captured is. A step that passed on a later attempt is `:flaky`,
+with its attempt, and is never in `evidence_steps/1`. A host keeps every run,
+evidence or not, in an `AshJourneys.RunStore`: one record per run id, journey,
+locale and attempt, a second refused, the manifest and figures stored as
+immutable versions and read back by digest. Approval for documentation is not
+changed by any of this.
+
 ## Operated runs
 
 An `:operated` run walks a journey against a deployment we operate, as it runs,
