@@ -19,11 +19,15 @@ defmodule AshJourneys.Index do
   that is not proven gives its id, kind, surfaces, status and the reasons, and
   nothing it would say.
 
+  A journey whose purposes do not include `:docs` (`AshJourneys.Purpose`) is never
+  proven: `status/5` and `guide/5` give it the refusal `:not_docs`, with its
+  reason, and `for_surface/2` leaves it out.
+
   The commit a proof names is the one the approved run's manifest recorded, never
   the repository's current state: nothing here reads git.
   """
 
-  alias AshJourneys.{Info, Lock, Manifest, SurfaceLookup, Transitions}
+  alias AshJourneys.{Info, Lock, Manifest, Purpose, SurfaceLookup, Transitions}
 
   # The body node types that act on the surface the persona is on.
   @acts ~w(row_action fill next_step back submit open_row search)
@@ -105,11 +109,12 @@ defmodule AshJourneys.Index do
   @typedoc """
   A journey in one locale, as a guide shows it (`guide/5`). `title`, `goal`,
   `outcome` and `steps` are `nil` unless `status` is `:proven`, and `proof` is
-  `nil` unless it is; `reasons` is `[]` when it is.
+  `nil` unless it is; `reasons` is `[]` when it is. `kind` is `nil` only for a
+  journey that is not a documentation journey, which is never proven.
   """
   @type guide :: %{
           id: String.t(),
-          kind: atom(),
+          kind: atom() | nil,
           locale: String.t(),
           surfaces: [String.t()],
           status: :proven | Lock.refusal(),
@@ -252,14 +257,18 @@ defmodule AshJourneys.Index do
   defp surface_id(nil), do: {:error, "its persona has no surface open"}
 
   @doc """
-  The ids of the `declared` journeys that open, land on or act on `surface` (an
-  id, as an atom or a string), sorted.
+  The ids of the `declared` documentation journeys (`AshJourneys.Purpose.docs?/1`)
+  that open, land on or act on `surface` (an id, as an atom or a string), sorted.
+  A journey whose purposes do not include `:docs` is never offered to a reader.
   """
   @spec for_surface(Lock.declared(), atom() | String.t()) :: [String.t()]
   def for_surface(declared, surface) do
     surface = to_string(surface)
 
-    for {id, %{ir: ir}} <- Enum.sort(declared), surface in surfaces(ir), do: id
+    for {id, %{ir: ir}} <- Enum.sort(declared),
+        Purpose.docs?(ir),
+        surface in surfaces(ir),
+        do: id
   end
 
   @doc "The surfaces a journey's IR opens, lands on or acts on, sorted."
@@ -325,7 +334,7 @@ defmodule AshJourneys.Index do
   def guide(root, lock, %{ir: ir} = journey, locale, opts \\ []) do
     base = %{
       id: ir["id"],
-      kind: String.to_existing_atom(ir["kind"]),
+      kind: ir["kind"] && String.to_existing_atom(ir["kind"]),
       locale: locale,
       surfaces: surfaces(ir),
       proof: nil,

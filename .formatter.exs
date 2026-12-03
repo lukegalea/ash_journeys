@@ -41,6 +41,7 @@ spark_locals_without_parens = [
   packs: 1,
   persona: 2,
   persona: 3,
+  purpose: 1,
   record: 1,
   row_action: 1,
   row_action: 2,

@@ -155,6 +155,52 @@ a record whose state is unknown fails the check too.
 the SHA-256 of its RFC 8785 canonical JSON. The same declaration gives the same
 hash however it is spelled; any change gives a different one.
 
+## Purposes
+
+A journey says what it is for with `purpose`, one or more of:
+
+| Purpose | What it means |
+|---|---|
+| `:docs` | It documents the application: it needs a `kind` and narration on every step, its runs are approved into the lock, and it is published (guides, tours, help articles, manuals, exported pages). |
+| `:acceptance` | Its runs are evidence that the application meets its acceptance criteria. Another package reads the purpose from the IR. |
+| `:regression` | It runs to catch breakage. |
+
+```elixir
+journey :check_a_removal do
+  version 1
+  purpose [:acceptance, :regression]   # no kind, no narration needed
+  title "Check a removal"
+  goal "They are gone."
+  outcome "They no longer appear."
+  locales [:en]
+  ...
+end
+```
+
+The default is `[:docs]`, so a journey that declares no purpose is a documentation
+journey, as every journey was before purposes existed. The default is left out of
+the IR, so its IR, and its hash, are byte for byte what they were. Any other set is
+in the IR as `"purpose"`, strings in the order docs, acceptance, regression
+(`AshJourneys.Purpose`); a kind is in the IR only when the journey names one. An
+unknown purpose, an empty list and a purpose given twice are compile errors that
+say which.
+
+A journey whose purposes do not include `:docs` is never approved or published:
+
+- `mix ash_journeys.approve` refuses its run, with the reason;
+- `AshJourneys.Lock.verify/6` refuses it as `:not_docs`, whatever the lock says, so
+  the guide (`Index.status/5`, `Index.guide/5`), tours and help articles refuse it
+  too;
+- `mix ash_journeys.lock` reports it once as `not docs` and passes; a lock entry
+  left for it is `orphaned`;
+- `mix ash_journeys.export` gives it no page, and names it with the reason;
+- a manual that holds it does not compile, and `Manual.content/5` refuses it;
+- the guide resource's `:read` and `:for_surface`, and `Index.for_surface/2`, leave it
+  out, and `:get` of it fails with the reason.
+
+A journey for every purpose (`[:docs, :acceptance, :regression]`) is published
+exactly as a documentation journey is.
+
 ## Runs, approval and the lock
 
 A runner (`ash_browser_tests`) walks a journey and writes a candidate for each

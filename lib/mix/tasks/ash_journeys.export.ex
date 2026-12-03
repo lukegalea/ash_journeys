@@ -8,7 +8,9 @@ defmodule Mix.Tasks.AshJourneys.Export do
   figures as `<figures>/<digest>.png` (`AshJourneys.Export`). Pages are built only
   from `priv/journeys/`: the lock and the approved runs. A journey that is
   unapproved, stale or altered, or whose labels no longer resolve, stops the task
-  with every reason, and nothing is written.
+  with every reason, and nothing is written. A journey whose purposes do not
+  include `:docs` is never published: it gets no page, and the task names it and
+  says why.
 
     * `--out`: where pages go. Defaults to `docs/journeys`.
     * `--figures`: where figures go. Defaults to `<out>/figures`. Pass
@@ -42,6 +44,9 @@ defmodule Mix.Tasks.AshJourneys.Export do
           "ash_journeys.export: #{length(export.pages)} page(s) in #{out}, " <>
             "#{length(export.figures)} figure(s) in #{figures}"
         )
+
+        for %{journey: id, reason: reason} <- export.left_out,
+            do: Mix.shell().info("ash_journeys.export: no page for #{id}: #{reason}")
 
       {:error, problems} ->
         Mix.AshJourneys.refuse!("ash_journeys.export: nothing was exported", problems)

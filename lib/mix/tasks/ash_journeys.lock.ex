@@ -18,7 +18,11 @@ defmodule Mix.Tasks.AshJourneys.Lock do
     * `unrecorded`: the lock records no CI job for the approved run ("CI provenance
       unrecorded", a lock written before it recorded one), so it proves nothing
       until a run from CI is approved again;
-    * `orphaned`: the lock names a run for a journey or locale no longer declared.
+    * `orphaned`: the lock names a run for a journey or locale no longer declared,
+      or for a journey that is no longer a documentation journey;
+    * `not docs`: a journey whose purposes do not include `:docs`
+      (`AshJourneys.Purpose`). It is never approved or published, so it is
+      reported once, not per locale, and passes.
 
   With `--check` it exits non-zero when any journey is stale, altered or drifted
   (`AshJourneys.Lock.verify/6`): a documentation page is wrong when it is newer
@@ -73,7 +77,8 @@ defmodule Mix.Tasks.AshJourneys.Lock do
         refused("drifted", status.drifted) ++
         Enum.map(status.unapproved, fn {id, locale} -> "unapproved  #{id} #{locale}" end) ++
         refused("unrecorded", status.unrecorded) ++
-        Enum.map(status.orphaned, fn {id, locale} -> "orphaned    #{id} #{locale}" end)
+        Enum.map(status.orphaned, fn {id, locale} -> "orphaned    #{id} #{locale}" end) ++
+        Enum.map(status.not_docs, fn {id, [reason | _]} -> "not docs    #{id}: #{reason}" end)
 
     Enum.join(["ash_journeys.lock: #{declared} journey(s) declared" | lines], "\n")
   end
