@@ -191,6 +191,65 @@ defmodule AshJourneys.ApprovalTest do
       Runs.write!(root, declared, "ci-1", @journey, "en")
       assert {:ok, _report} = Approval.approve(root, "ci-1", declared, ci: Runs.ci())
     end
+
+    test "replaces an approved run that did not check them, even with the same figures", %{
+      root: root,
+      declared: declared
+    } do
+      Runs.write!(root, declared, "ci-1", @journey, "en")
+      {:ok, _} = Approval.approve(root, "ci-1", declared, ci: Runs.ci())
+
+      dir =
+        Runs.write!(root, declared, "ci-2", @journey, "en",
+          edit: &checked(&1, ["find_the_person", "deactivate"])
+        )
+
+      assert {:ok, %{results: [%{outcome: :approved, figures: figures}]}} =
+               Approval.approve(root, "ci-2", declared, ci: Runs.ci(), tours: true)
+
+      assert Enum.all?(figures, &match?({_, :unchanged}, &1))
+
+      approved = Lock.approved_dir(root, "en", @journey)
+
+      assert File.read!(Path.join(approved, "manifest.json")) ==
+               File.read!(Path.join(dir, "manifest.json"))
+
+      assert Runs.assert_lock_is_exact!(root).journeys[@journey]["en"].run == "ci-2"
+    end
+
+    test "keeps an approved run that checked them, when nothing else changed", %{
+      root: root,
+      declared: declared
+    } do
+      checked = &checked(&1, ["find_the_person", "deactivate"])
+      Runs.write!(root, declared, "ci-1", @journey, "en", edit: checked)
+      {:ok, _} = Approval.approve(root, "ci-1", declared, ci: Runs.ci(), tours: true)
+      lock_bytes = File.read!(Lock.path(root))
+
+      Runs.write!(root, declared, "ci-2", @journey, "en",
+        edit: &checked.(%{&1 | commit: "fedcba9876543210fedcba9876543210fedcba98"})
+      )
+
+      assert {:ok, %{results: [%{outcome: :kept}]}} =
+               Approval.approve(root, "ci-2", declared, ci: Runs.ci(), tours: true)
+
+      assert File.read!(Lock.path(root)) == lock_bytes
+    end
+
+    test "without the option, an approved run that did not check them is kept as before", %{
+      root: root,
+      declared: declared
+    } do
+      Runs.write!(root, declared, "ci-1", @journey, "en")
+      {:ok, _} = Approval.approve(root, "ci-1", declared, ci: Runs.ci())
+
+      Runs.write!(root, declared, "ci-2", @journey, "en",
+        edit: &checked(&1, ["find_the_person", "deactivate"])
+      )
+
+      assert {:ok, %{results: [%{outcome: :kept}]}} =
+               Approval.approve(root, "ci-2", declared, ci: Runs.ci())
+    end
   end
 
   describe "approve refuses, and writes nothing, for" do
