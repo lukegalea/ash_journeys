@@ -103,6 +103,31 @@ step :rename, as: :admin do
 end
 ```
 
+A step can also act through one of the surface's anchors (`AshA2ui.Manifest`'s
+`anchors`): pick a tab or a card, sort a column, turn a page, reveal the rest of a
+cell's values, open a row through its primary action, and go back in the
+browser's history to the list as it was left:
+
+```elixir
+step :browse, as: :admin do
+  open :assets
+  tab "assets.tab.archived"                # a preset the page draws as a tab
+  select_card "assets.card.open"           # a card that sets the query's filters
+  sort "assets.sort.name", :desc
+  page "assets.page", :next
+  reveal "assets.reveal.site", on: :lamp   # "+N more" in the bound record's row
+  primary_action "assets.primary_action", on: :lamp
+  back to: :assets, anchor: "assets.history"
+  say "Find the asset, open it, and go back to the list."
+end
+```
+
+Each compiles only against an anchor of its kind on the surface the persona is on
+(for `back`, on the surface it goes back to); an unknown anchor, or one of another
+kind, is an error naming both. `AshJourneys.Dsl.anchored_kinds/0` maps each step
+kind to the anchor kind it needs. The start-of-run check confirms the catalog the
+run renders draws each one (the basic catalog draws no sort, page or reveal).
+
 A step can also say where a business process stands. With `processes:` naming
 the host's `AshJourneys.ProcessRegistry` (process key to BPMN XML), `expect task:`
 names a user task and whether the process instance whose subject is a bound record
@@ -121,8 +146,8 @@ The verifiers check, when the module compiles:
 - every surface id against the host's surface registry;
 - every row-action and table id against the `AshA2ui.Manifest` of the surface the
   step's persona is on (ash_a2ui is an optional dependency);
-- every form, field, wizard step, table, section and primary action a step uses or
-  names against that manifest, and every `fill` value cast against the input of
+- every form, field, wizard step, table, section, primary action and anchor a
+  step uses or names against that manifest, and every `fill` value cast against the input of
   the form's Ash action, naming the input and its type when it does not cast;
 - every traced Ash action against the resource the row action or submitted form
   runs on;

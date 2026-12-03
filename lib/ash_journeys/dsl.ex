@@ -5,6 +5,11 @@ defmodule AshJourneys.Dsl do
   A journey's steps reference what the application already declares, and the
   verifiers check every reference when the module compiles:
 
+    * anchors (`primary_action`, `reveal`, `select_card`, `tab`, `sort`, `page`,
+      and `back to: …, anchor: …`) against the `anchors` of the `AshA2ui.Manifest`
+      of the surface the step acts on: the anchor exists, and is of the kind the
+      step needs (`anchored_kinds/0`);
+
     * surface ids (`open`, `lands_on`, `ui/1`) against the host's
       `AshJourneys.SurfaceRegistry`;
     * row-action and table ids (`row_action`, `frame: {:table, id}`,
@@ -42,6 +47,26 @@ defmodule AshJourneys.Dsl do
   ]
 
   @offset_units [:second, :minute, :hour, :day]
+
+  # Each step kind that acts through an `AshA2ui.Manifest` anchor, and the anchor
+  # kind it names. `back` names one only when it goes back in the browser.
+  @anchored %{
+    primary_action: :primary_action,
+    reveal: :reveal,
+    select_card: :card,
+    tab: :tab,
+    sort: :sort,
+    page: :page,
+    back: :history
+  }
+
+  @doc """
+  The step kinds that act through an `AshA2ui.Manifest` anchor, each with the
+  anchor kind it names (`AshA2ui.Manifest.anchor_kinds/0`). A `back` names one only
+  when it goes back in the browser (`back to: …, anchor: …`).
+  """
+  @spec anchored_kinds() :: %{atom() => atom()}
+  def anchored_kinds, do: @anchored
 
   @doc "The span kinds a trace chain may name, as `AshBrowserTests.Trace` matches them."
   @spec trace_kinds() :: [atom()]
@@ -126,11 +151,21 @@ defmodule AshJourneys.Dsl do
 
   @back %Spark.Dsl.Entity{
     name: :back,
-    describe: "Moves a stepped form, by its manifest id, back to its previous step.",
-    examples: [~S|back "form.create"|],
+    describe: """
+    Goes back. `back "form.create"` moves a stepped form, by its manifest id, back
+    to its previous step. `back to: surface, anchor: id` goes back in the browser's
+    history to `surface`, whose table the `:history` anchor `id` of its
+    `AshA2ui.Manifest` names (`"<table>.history"`), and the run proves the page,
+    filters and sort that table had when the persona left it came back with it.
+    """,
+    examples: [~S|back "form.create"|, ~S|back to: :contracts, anchor: "contracts.history"|],
     target: Dsl.Back,
-    args: [:form],
-    schema: [form: [type: :string, required: true, doc: "The form's manifest id."]]
+    args: [{:optional, :form}],
+    schema: [
+      form: [type: :string, doc: "The stepped form's manifest id."],
+      to: [type: :atom, doc: "The surface the browser goes back to."],
+      anchor: [type: :string, doc: "The `:history` anchor on `to`."]
+    ]
   }
 
   @open_row %Spark.Dsl.Entity{
@@ -157,6 +192,98 @@ defmodule AshJourneys.Dsl do
     schema: [
       table: [type: :string, required: true, doc: "The table's manifest id."],
       text: [type: :string, required: true, doc: "The text typed."]
+    ]
+  }
+
+  @primary_action %Spark.Dsl.Entity{
+    name: :primary_action,
+    describe: """
+    Clicks the primary action on the row of a bound record. The anchor is a
+    `:primary_action` anchor of the `AshA2ui.Manifest` of the surface the persona
+    is on (`"<table>.primary_action"`); the run proves the click landed on the
+    record.
+    """,
+    examples: [~S|primary_action "contracts.primary_action", on: :lease|],
+    target: Dsl.PrimaryAction,
+    args: [:anchor],
+    schema: [
+      anchor: [type: :string, required: true, doc: "The `:primary_action` anchor's id."],
+      on: [type: :atom, required: true, doc: "The binding whose row it opens."]
+    ]
+  }
+
+  @reveal %Spark.Dsl.Entity{
+    name: :reveal,
+    describe: """
+    Reveals the values behind a "+N more" tag on the row of a bound record. The
+    anchor is a `:reveal` anchor of the surface's manifest
+    (`"<table>.reveal.<column>"`); the run proves the revealed list is the row's.
+    """,
+    examples: [~S|reveal "contracts.reveal.property_name", on: :lease|],
+    target: Dsl.Reveal,
+    args: [:anchor],
+    schema: [
+      anchor: [type: :string, required: true, doc: "The `:reveal` anchor's id."],
+      on: [type: :atom, required: true, doc: "The binding whose row it reveals."]
+    ]
+  }
+
+  @select_card %Spark.Dsl.Entity{
+    name: :select_card,
+    describe: """
+    Selects a summary card the page draws over a table. The anchor is a `:card`
+    anchor of the surface's manifest (`"<table>.card.<card>"`); the run proves the
+    table's filters became the card's.
+    """,
+    examples: [~S|select_card "contracts.card.expiring_soon"|],
+    target: Dsl.SelectCard,
+    args: [:anchor],
+    schema: [anchor: [type: :string, required: true, doc: "The `:card` anchor's id."]]
+  }
+
+  @tab %Spark.Dsl.Entity{
+    name: :tab,
+    describe: """
+    Selects a tab the page draws for one of a table's presets. The anchor is a
+    `:tab` anchor of the surface's manifest (`"<table>.tab.<preset>"`); the run
+    proves the table's preset became the tab's.
+    """,
+    examples: [~S|tab "contracts.tab.archived"|],
+    target: Dsl.Tab,
+    args: [:anchor],
+    schema: [anchor: [type: :string, required: true, doc: "The `:tab` anchor's id."]]
+  }
+
+  @sort %Spark.Dsl.Entity{
+    name: :sort,
+    describe: """
+    Sorts a table by a header, clicking it until the table sorts by the header's
+    field in `direction`. The anchor is a `:sort` anchor of the surface's manifest
+    (`"<table>.sort.<column>"`).
+    """,
+    examples: [~S|sort "contracts.sort.name", :desc|],
+    target: Dsl.Sort,
+    args: [:anchor, :direction],
+    schema: [
+      anchor: [type: :string, required: true, doc: "The `:sort` anchor's id."],
+      direction: [type: {:in, [:asc, :desc]}, required: true, doc: "`:asc` or `:desc`."]
+    ]
+  }
+
+  @page %Spark.Dsl.Entity{
+    name: :page,
+    describe: """
+    Turns a table's page to the `:next` or the `:previous` one. The anchor is a
+    `:page` anchor of the surface's manifest (`"<table>.page"`); the run proves the
+    page number moved by one. A turn past the last page, or before the first,
+    fails.
+    """,
+    examples: [~S|page "contracts.page", :next|],
+    target: Dsl.Page,
+    args: [:anchor, :to],
+    schema: [
+      anchor: [type: :string, required: true, doc: "The `:page` anchor's id."],
+      to: [type: {:in, [:next, :previous]}, required: true, doc: "`:next` or `:previous`."]
     ]
   }
 
@@ -325,6 +452,12 @@ defmodule AshJourneys.Dsl do
         @submit,
         @open_row,
         @search,
+        @primary_action,
+        @reveal,
+        @select_card,
+        @tab,
+        @sort,
+        @page,
         @figure,
         @expect
       ],

@@ -30,7 +30,8 @@ defmodule AshJourneys.Index do
   alias AshJourneys.{Info, Lock, Manifest, Purpose, SurfaceLookup, Transitions}
 
   # The body node types that act on the surface the persona is on.
-  @acts ~w(row_action fill next_step back submit open_row search)
+  @acts ~w(row_action fill next_step back submit open_row search) ++
+          ~w(primary_action reveal select_card tab sort page)
 
   @typedoc "A declared journey, as `AshJourneys.Lock.declared/1` gives each one."
   @type journey :: %{
@@ -44,9 +45,12 @@ defmodule AshJourneys.Index do
   are the IR's strings.
 
     * `opens`: the surfaces a step opens;
-    * `lands_on`: the surfaces a step expects its persona to land on;
+    * `lands_on`: the surfaces a step expects its persona to land on, or goes back
+      to in the browser's history;
     * `acts_on`: the surfaces a step performs a row action on, fills, walks or
-      submits a form on, or opens or searches a table row on;
+      submits a form on, opens or searches a table row on, or acts on through one
+      of the manifest's anchors (a primary action, a reveal, a card, a tab, a sort
+      or a page);
     * `surfaces`: all three, once each;
     * `tables`: the tables a figure frames, a row action belongs to, or a step
       opens a row of or searches;
@@ -290,6 +294,8 @@ defmodule AshJourneys.Index do
 
   defp surface_ref(%{"type" => "expect", "lands_on" => surface}) when surface != nil,
     do: {:lands_on, surface}
+
+  defp surface_ref(%{"type" => "back", "to" => surface}), do: {:lands_on, surface}
 
   defp surface_ref(%{"type" => type, "surface" => surface})
        when type in @acts and surface != nil,
