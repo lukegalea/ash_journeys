@@ -34,6 +34,28 @@ defmodule AshJourneys.Manifest do
       own clock before it judges the run (`AshJourneys.Approval.steps_problems/4`),
       which refuses an operated run without them.
 
+  What a run that captures evidence adds (all optional, and written only when
+  set, so a manifest without them reads and writes as it did before they
+  existed):
+
+    * `capture`: what the run captured of each step, a sorted list of
+      `capture_kinds/0`. Its presence says the run captured: in such a run, a
+      step without one of those keys was not captured (it was skipped), and a
+      value that could not be taken is recorded as unmeasured
+      (`AshJourneys.Manifest.Measurement`), never left out or left empty.
+    * `tree`: the source tree the run ran from, `%{commit:, id:, clean:}`: the
+      full SHA of the commit checked out, the SHA of its git tree object, and
+      whether the checkout had no change to a tracked or unignored file. Each is
+      `nil` when the runner could not tell. Only a run from a known, clean tree
+      is evidence (`AshJourneys.RunEvidence`).
+    * `stack`: the stack (region) of the deployment the run ran against, as the
+      host names it.
+
+  A step adds `snapshot`, `interactions`, `expectations` and `audit`, and a
+  figure adds `a11y` (`AshJourneys.Manifest.Step`, `AshJourneys.Manifest.Figure`).
+  An `:operated` run captures none of them, as it records no figures: a
+  deployment's pages show its people's data.
+
   ## Reading
 
   `read/1` and `from_json/1` check every field and return every problem with its
@@ -44,12 +66,13 @@ defmodule AshJourneys.Manifest do
   """
 
   alias AshJourneys.Json
-  alias AshJourneys.Manifest.{Figure, Step}
+  alias AshJourneys.Manifest.{Figure, Measurement, Step}
 
   @format 2
   @file_name "manifest.json"
   @environments [:test, :staging, :operated]
   @statuses [:passed, :failed, :errored]
+  @capture_kinds ~w(a11y audit data_model expectations interactions url)
 
   defstruct [
     :run_id,
@@ -63,6 +86,9 @@ defmodule AshJourneys.Manifest do
     :status,
     :started_at,
     :finished_at,
+    :capture,
+    :tree,
+    :stack,
     format: @format,
     framing: %{},
     retries: 0,
@@ -90,8 +116,14 @@ defmodule AshJourneys.Manifest do
           status: status(),
           steps: [Step.t()],
           started_at: DateTime.t() | nil,
-          finished_at: DateTime.t() | nil
+          finished_at: DateTime.t() | nil,
+          capture: [String.t()] | nil,
+          tree: tree() | nil,
+          stack: String.t() | nil
         }
+
+  @typedoc "The source tree a run ran from (see the moduledoc)."
+  @type tree :: %{commit: String.t() | nil, id: String.t() | nil, clean: boolean() | nil}
 
   @doc "The manifest format version, bumped on any change to its shape."
   @spec format() :: pos_integer()
@@ -100,6 +132,10 @@ defmodule AshJourneys.Manifest do
   @doc "The manifest's file name in its run directory."
   @spec file_name() :: String.t()
   def file_name, do: @file_name
+
+  @doc "What a run that captures evidence may capture of each step (`capture`)."
+  @spec capture_kinds() :: [String.t()]
+  def capture_kinds, do: @capture_kinds
 
   @doc "The environment classes a manifest may record."
   @spec environments() :: [environment()]
@@ -126,7 +162,13 @@ defmodule AshJourneys.Manifest do
     }
     |> put_time("started_at", manifest.started_at)
     |> put_time("finished_at", manifest.finished_at)
+    |> put_set("capture", manifest.capture)
+    |> put_set("tree", stringify(manifest.tree))
+    |> put_set("stack", manifest.stack)
   end
+
+  defp put_set(json, _key, nil), do: json
+  defp put_set(json, key, value), do: Map.put(json, key, value)
 
   defp put_time(json, _key, nil), do: json
   defp put_time(json, key, %DateTime{} = time), do: Map.put(json, key, DateTime.to_iso8601(time))
@@ -140,6 +182,10 @@ defmodule AshJourneys.Manifest do
     |> then(
       &if(step.tour_checked == nil, do: &1, else: Map.put(&1, "tour_checked", step.tour_checked))
     )
+    |> put_set("snapshot", step.snapshot)
+    |> put_set("interactions", step.interactions)
+    |> put_set("expectations", step.expectations)
+    |> put_set("audit", step.audit)
   end
 
   defp step_fields(%Step{} = step) do
@@ -158,6 +204,12 @@ defmodule AshJourneys.Manifest do
   end
 
   defp figure_json(%Figure{} = figure) do
+    figure
+    |> figure_fields()
+    |> put_set("a11y", figure.a11y)
+  end
+
+  defp figure_fields(%Figure{} = figure) do
     %{
       "name" => figure.name,
       "file" => figure.file,
@@ -212,7 +264,7 @@ defmodule AshJourneys.Manifest do
   end
 
   @known ~w(format run_id commit journey version declaration_hash locale environment browser
-            framing retries texts status steps started_at finished_at)
+            framing retries texts status steps started_at finished_at capture tree stack)
 
   @doc "Checks JSON data and builds the manifest it describes."
   @spec from_json(term()) :: {:ok, t()} | {:error, [String.t()]}
@@ -244,7 +296,10 @@ defmodule AshJourneys.Manifest do
       status: Json.field(map, "status", path, Json.enum(@statuses)),
       steps: Json.field(map, "steps", path, Json.list(Json.object(&step/2))),
       started_at: optional(map, "started_at", nil, &time/2, path),
-      finished_at: optional(map, "finished_at", nil, &time/2, path)
+      finished_at: optional(map, "finished_at", nil, &time/2, path),
+      capture: optional(map, "capture", nil, &capture/2, path),
+      tree: optional(map, "tree", nil, Json.object(&tree/2), path),
+      stack: optional(map, "stack", nil, Json.string(), path)
     ]
 
     problems =
@@ -253,7 +308,9 @@ defmodule AshJourneys.Manifest do
     manifest = struct(__MODULE__, Enum.map(reads, fn {key, {value, _}} -> {key, value} end))
 
     problems =
-      problems ++ figures_outside_a_seeded_world(manifest) ++ clock_problems(map, manifest)
+      problems ++
+        figures_outside_a_seeded_world(manifest) ++
+        captured_outside_a_seeded_world(manifest) ++ clock_problems(map, manifest)
 
     if problems == [], do: {:ok, manifest}, else: {:error, problems}
   end
@@ -266,6 +323,55 @@ defmodule AshJourneys.Manifest do
   end
 
   defp figures_outside_a_seeded_world(_manifest), do: []
+
+  # An operated run's pages show a deployment's people's data: like a figure, a
+  # snapshot of them comes only from a seeded world.
+  defp captured_outside_a_seeded_world(%__MODULE__{environment: :operated} = manifest) do
+    captured? =
+      manifest.capture != nil or
+        Enum.any?(List.wrap(manifest.steps), fn
+          %Step{} = step -> step.snapshot != nil or step.audit != nil
+          _unread -> false
+        end)
+
+    if captured?,
+      do: [
+        "manifest: an :operated run captures no snapshot; snapshots come only from a seeded world"
+      ],
+      else: []
+  end
+
+  defp captured_outside_a_seeded_world(_manifest), do: []
+
+  defp capture(value, path) when is_list(value) do
+    problems =
+      for kind <- value,
+          kind not in @capture_kinds,
+          do: "#{path}: #{inspect(kind)} is not one of #{Enum.join(@capture_kinds, ", ")}"
+
+    problems =
+      problems ++
+        if(value == Enum.sort(Enum.uniq(value)),
+          do: [],
+          else: ["#{path}: expected a sorted list without repeats"]
+        )
+
+    {if(problems == [], do: value), problems}
+  end
+
+  defp capture(value, path), do: {nil, ["#{path}: expected a list, got #{inspect(value)}"]}
+
+  defp tree(map, path) do
+    record(map, path, %{}, ~w(commit id clean),
+      commit: Json.nullable(Json.check(&full_sha?/1, "a full lowercase hex SHA")),
+      id: Json.nullable(Json.check(&full_sha?/1, "a full lowercase hex SHA")),
+      clean: Json.nullable(Json.boolean())
+    )
+  end
+
+  @doc "Whether `value` is a full lowercase hex SHA (SHA-1 or SHA-256, as git writes)."
+  @spec full_sha?(term()) :: boolean()
+  def full_sha?(value), do: is_binary(value) and value =~ ~r/\A(?:[0-9a-f]{40}|[0-9a-f]{64})\z/
 
   # The clock is written whole or not at all, and a run finishes after it starts.
   defp clock_problems(map, manifest) do
@@ -324,6 +430,8 @@ defmodule AshJourneys.Manifest do
     )
   end
 
+  @optional_step_keys ~w(bound tasks shown tour_checked snapshot interactions expectations audit)
+
   # `bound`, `tasks`, `shown` and `tour_checked` are optional: a step that binds
   # nothing, expects no task, or expects nothing shown, and a run that does not
   # check tours, do not record them.
@@ -340,15 +448,150 @@ defmodule AshJourneys.Manifest do
     {tour_checked, tour_problems} =
       optional(map, "tour_checked", nil, Json.boolean(), path)
 
-    optional_problems = bound_problems ++ task_problems ++ shown_problems ++ tour_problems
+    {snapshot, snapshot_problems} = optional(map, "snapshot", nil, Json.object(&snapshot/2), path)
 
-    case step_record(Map.drop(map, ["bound", "tasks", "shown", "tour_checked"]), path) do
+    {interactions, interaction_problems} =
+      optional(map, "interactions", nil, Json.list(Json.object(&interaction/2)), path)
+
+    {expectations, expectation_problems} =
+      optional(map, "expectations", nil, Json.list(Json.object(&expectation/2)), path)
+
+    {audit, audit_problems} = optional(map, "audit", nil, Json.list(Json.object(&audit/2)), path)
+
+    optional_problems =
+      bound_problems ++
+        task_problems ++
+        shown_problems ++
+        tour_problems ++
+        snapshot_problems ++ interaction_problems ++ expectation_problems ++ audit_problems
+
+    captured = %{
+      snapshot: snapshot,
+      interactions: interactions,
+      expectations: expectations,
+      audit: audit
+    }
+
+    case step_record(Map.drop(map, @optional_step_keys), path) do
       {%Step{} = step, []} when optional_problems == [] ->
-        {%{step | bound: bound, tasks: tasks, shown: shown, tour_checked: tour_checked}, []}
+        {struct!(
+           step,
+           Map.merge(captured, %{
+             bound: bound,
+             tasks: tasks,
+             shown: shown,
+             tour_checked: tour_checked
+           })
+         ), []}
 
       {_step, problems} ->
         {nil, problems ++ optional_problems}
     end
+  end
+
+  defp snapshot(map, path) do
+    reads = [
+      {"url", :url},
+      {"a11y", :text},
+      {"data_model", :data_model}
+    ]
+
+    problems = Json.unknown_keys(map, Enum.map(reads, &elem(&1, 0)), path)
+
+    {value, problems} =
+      Enum.reduce(reads, {%{}, problems}, fn {key, kind}, {acc, problems} ->
+        case Map.fetch(map, key) do
+          {:ok, value} ->
+            {read, p} = Measurement.read(kind, value, "#{path}.#{key}")
+            {Map.put(acc, key, read), problems ++ p}
+
+          :error ->
+            {acc, problems}
+        end
+      end)
+
+    {if(problems == [], do: value), problems}
+  end
+
+  @interaction_targets ~w(id form table)
+
+  defp interaction(map, path) do
+    plain(map, path, ~w(node type surface status record) ++ @interaction_targets,
+      required: %{
+        "node" => Json.integer(0),
+        "type" => Json.string(),
+        "status" => Json.check(&(&1 in ~w(performed failed)), "performed or failed")
+      },
+      optional: Map.new(["surface", "record" | @interaction_targets], &{&1, Json.string()})
+    )
+  end
+
+  defp expectation(map, path) do
+    plain(map, path, ~w(node type status),
+      required: %{
+        "node" => Json.integer(0),
+        "type" => Json.check(&(&1 in ~w(expect shows task)), "expect, shows or task"),
+        "status" => Json.check(&(&1 in ~w(passed failed not_run)), "passed, failed or not_run")
+      },
+      optional: %{}
+    )
+  end
+
+  # An audit entry: the row action or submit it is about, and either the audit rows
+  # the host proved it by, or why it could not say.
+  defp audit(map, path) do
+    common = %{
+      "resource" => Json.string(),
+      "action" => Json.string(),
+      "record" => Json.string(),
+      "status" => Json.check(&(&1 in ~w(measured unmeasured)), "measured or unmeasured")
+    }
+
+    case map["status"] do
+      "unmeasured" ->
+        plain(map, path, ~w(resource action record status reason detail),
+          required:
+            Map.put(
+              common,
+              "reason",
+              Json.check(&(&1 in Measurement.reasons()), Enum.join(Measurement.reasons(), ", "))
+            ),
+          optional: %{
+            "detail" =>
+              Json.check(
+                &(is_binary(&1) and &1 != "" and Measurement.secrets(&1) == []),
+                "a non-empty string holding no token-shaped value"
+              )
+          }
+        )
+
+      _measured ->
+        plain(map, path, ~w(resource action record status rows),
+          required:
+            Map.put(
+              common,
+              "rows",
+              Json.check(&non_empty_strings?/1, "a non-empty list of row ids")
+            ),
+          optional: %{}
+        )
+    end
+  end
+
+  defp non_empty_strings?(list),
+    do: is_list(list) and list != [] and Enum.all?(list, &(is_binary(&1) and &1 != ""))
+
+  # Reads a map with string keys: each required key with its reader, each optional
+  # key present with its, and no other key.
+  defp plain(map, path, known, required: required, optional: optional) do
+    problems =
+      Json.unknown_keys(map, known, path) ++
+        Enum.flat_map(required, fn {key, read} -> elem(Json.field(map, key, path, read), 1) end) ++
+        Enum.flat_map(optional, fn {key, read} ->
+          if Map.has_key?(map, key), do: elem(read.(map[key], "#{path}.#{key}"), 1), else: []
+        end)
+
+    {if(problems == [], do: map), problems}
   end
 
   defp optional(map, key, default, read, path) do
@@ -422,6 +665,16 @@ defmodule AshJourneys.Manifest do
   end
 
   defp figure(map, path) do
+    {a11y, a11y_problems} =
+      optional(map, "a11y", nil, &Measurement.read(:text, &1, &2), path)
+
+    case figure_record(Map.delete(map, "a11y"), path) do
+      {%Figure{} = figure, []} when a11y_problems == [] -> {%{figure | a11y: a11y}, []}
+      {_figure, problems} -> {nil, problems ++ a11y_problems}
+    end
+  end
+
+  defp figure_record(map, path) do
     record(
       map,
       path,
