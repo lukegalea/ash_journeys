@@ -455,6 +455,8 @@ defmodule AshJourneys.Approval do
     * a step that expects a trace is measured only by its proof entry. The
       correlation id and span ids the runner recorded are diagnosis, neither needed
       nor read;
+    * no step is asked for a cursor window: the window is over the run's own
+      spans, and a runner against a deployment reads none;
     * a step the proof names must be one the run recorded, once, in the order the
       run recorded them, and no two steps share a correlation id;
     * the run must record `started_at` and `finished_at`, which the host sets from
@@ -639,7 +641,8 @@ defmodule AshJourneys.Approval do
         step.status != :passed && "#{step.status}#{if step.error, do: ": " <> step.error}",
         step.attempts != 1 &&
           "took #{step.attempts} attempts; only a pass on the first attempt is approvable",
-        step.cursor == nil && "recorded no cursor window, so its assertions were not measured",
+        (step.cursor == nil and trace == :recorded) &&
+          "recorded no cursor window, so its assertions were not measured",
         traced? && trace_problem(step, trace)
       ]
       |> Enum.filter(&is_binary/1)
