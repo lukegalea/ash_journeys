@@ -107,6 +107,37 @@ defmodule AshJourneys.SurfaceLookup do
 
   defp ids(items), do: Enum.map(items, & &1.id)
 
+  @doc """
+  The manifest's anchor `id` when it is of `kind` (`AshA2ui.Manifest`'s `anchors`),
+  or an error naming the anchor and both kinds when it is of another, or the
+  anchors of `kind` the surface has when it has no anchor `id`.
+  """
+  @spec anchor(map(), String.t(), atom(), atom()) :: {:ok, map()} | {:error, String.t()}
+  def anchor(manifest, id, kind, surface) do
+    case Map.fetch(manifest, :anchors) do
+      :error ->
+        {:error,
+         "the manifest of surface #{inspect(surface)} lists no anchors; " <>
+           "ash_a2ui is older than its `anchors`"}
+
+      {:ok, anchors} ->
+        case Enum.find(anchors, &(&1.id == id)) do
+          %{kind: ^kind} = anchor ->
+            {:ok, anchor}
+
+          %{kind: other} ->
+            {:error,
+             "anchor #{inspect(id)} of surface #{inspect(surface)} is a #{inspect(other)} " <>
+               "anchor, not a #{inspect(kind)} one"}
+
+          nil ->
+            {:error,
+             "surface #{inspect(surface)} has no #{inspect(kind)} anchor #{inspect(id)} " <>
+               "(its #{inspect(kind)} anchors are #{inspect(for %{kind: ^kind, id: a} <- anchors, do: a)})"}
+        end
+    end
+  end
+
   @doc "The manifest's row action `id`, or an error naming the ones it has."
   @spec row_action(map(), String.t(), atom()) :: {:ok, map()} | {:error, String.t()}
   def row_action(manifest, id, surface) do

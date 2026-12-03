@@ -47,8 +47,16 @@ defmodule AshJourneys.Tour do
   rows shows where the control is. When the reader has no such row, nothing on
   the page is the step's element, and the player says so instead of highlighting.
 
-  A step that acts on nothing (it opens the surface, looks, or expects) has
-  `anchor: nil`: its text is shown without an element.
+  A step that acts through one of the manifest's `anchors` (`primary_action`,
+  `reveal`, `select_card`, `tab`, `sort`, `page`) is anchored on that anchor's
+  `selector`, inside a row of its table when the anchor acts on a row. The
+  manifest draws these into the light DOM, so `shadow` is `false`; a host-drawn
+  anchor (a tab or a card) is the host's to draw, and the tour names it all the
+  same.
+
+  A step that acts on nothing on the page (it opens the surface, looks, expects,
+  or goes back in the browser's history) has `anchor: nil`: its text is shown
+  without an element.
 
   A step whose target has no anchor refuses the whole tour (`:unanchored`): the
   surface no longer has the target, the manifest names no selector for it, or the
@@ -62,7 +70,8 @@ defmodule AshJourneys.Tour do
   alias AshJourneys.{Index, Info, Lock, SurfaceLookup}
 
   # The body node types that act on the surface the persona is on (`AshJourneys.Index`).
-  @acts ~w(row_action fill next_step back submit open_row search)
+  @acts ~w(row_action fill next_step back submit open_row search) ++
+          ~w(primary_action reveal select_card tab sort page)
 
   @typedoc "Why a journey has no tour of a surface: `AshJourneys.Lock.verify/6`'s refusals, and the tour's own."
   @type refusal :: Lock.refusal() | :no_steps | :unanchored
@@ -221,6 +230,8 @@ defmodule AshJourneys.Tour do
   defp walk(%{"type" => "fill", "form" => form}, forms), do: Map.put_new(forms, form, 0)
   defp walk(%{"type" => "submit", "form" => form}, forms), do: Map.delete(forms, form)
 
+  # Browser history leaves the page, as `open` does.
+  defp walk(%{"type" => "back", "anchor" => _anchor}, _forms), do: %{}
   defp walk(%{"type" => "next_step", "form" => form}, forms), do: step_by(forms, form, 1)
   defp walk(%{"type" => "back", "form" => form}, forms), do: step_by(forms, form, -1)
   defp walk(_node, forms), do: forms
@@ -232,6 +243,20 @@ defmodule AshJourneys.Tour do
   # --- Anchors ---------------------------------------------------------------------
 
   defp anchor_of(nil, _surface, _registry, _opts), do: {:ok, nil}
+
+  # A step that acts through a manifest anchor: the anchor's own selector, in a row
+  # of its table when it acts on one. Browser history has no element on the page.
+  defp anchor_of({%{"anchor" => id, "type" => type} = node, _forms}, surface, registry, opts) do
+    kind = Map.fetch!(AshJourneys.Dsl.anchored_kinds(), String.to_existing_atom(type))
+    # A history anchor is on the surface the browser goes back to.
+    surface = if type == "back", do: node["to"], else: surface
+
+    with {:ok, surface} <- surface_id(surface),
+         {:ok, manifest} <- SurfaceLookup.manifest(registry, surface, opts),
+         {:ok, anchor} <- SurfaceLookup.anchor(manifest, id, kind, surface) do
+      anchored(anchor, manifest, surface)
+    end
+  end
 
   defp anchor_of({node, forms}, surface, registry, opts) do
     with {:ok, id} <- surface_id(surface),
@@ -314,6 +339,16 @@ defmodule AshJourneys.Tour do
         end
     end
   end
+
+  defp anchored(%{selector: nil}, _manifest, _surface), do: {:ok, nil}
+
+  defp anchored(%{selector: selector, row: true, table: table}, manifest, surface) do
+    with {:ok, row} <- row_frame(manifest, table, surface),
+         do: {:ok, %{selector: selector, shadow: false, row: row}}
+  end
+
+  defp anchored(%{selector: selector}, _manifest, _surface),
+    do: {:ok, %{selector: selector, shadow: false, row: nil}}
 
   defp row_frame(manifest, id, surface) do
     case SurfaceLookup.table(manifest, id, surface) do

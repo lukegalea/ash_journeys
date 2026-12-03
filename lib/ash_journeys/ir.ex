@@ -85,6 +85,27 @@ defmodule AshJourneys.Ir do
         "shows" => [%{"type" => "section", "section" => "all"},
                     %{"type" => "field", "in" => "form.update", "field" => "name"}]}
 
+  ## Anchors
+
+  The step kinds that act through an `AshA2ui.Manifest` anchor came later still,
+  each a node of its own naming the anchor's id:
+
+      %{"type" => "primary_action", "anchor" => "teams.primary_action", "on" => "team",
+        "surface" => "teams"}
+      %{"type" => "reveal", "anchor" => "teams.reveal.sites", "on" => "team",
+        "surface" => "teams"}
+      %{"type" => "select_card", "anchor" => "teams.card.late", "surface" => "teams"}
+      %{"type" => "tab", "anchor" => "teams.tab.archived", "surface" => "teams"}
+      %{"type" => "sort", "anchor" => "teams.sort.name", "direction" => "desc",
+        "surface" => "teams"}
+      %{"type" => "page", "anchor" => "teams.page", "to" => "next", "surface" => "teams"}
+      %{"type" => "back", "to" => "teams", "anchor" => "teams.history",
+        "surface" => "team"}
+
+  A `back` that walks a stepped form keeps its `"form"` node; one that goes back
+  in the browser names the surface it goes back `"to"` instead, and leaves its
+  persona there, as `lands_on` does.
+
   An `expect` with `shows:` becomes an `expect` node for the rest of what it
   expects (none when it expects nothing else) followed by a `shows` node. A figure
   frames a form or a section as `%{"type" => "form", "form" => id, "surface" => …}`
@@ -125,11 +146,17 @@ defmodule AshJourneys.Ir do
     Note,
     Open,
     OpenRow,
+    Page,
+    PrimaryAction,
+    Reveal,
     RowAction,
     Say,
     Search,
+    SelectCard,
+    Sort,
     Step,
     Submit,
+    Tab,
     World
   }
 
@@ -190,13 +217,22 @@ defmodule AshJourneys.Ir do
     {pairs, _on} =
       Enum.map_reduce(steps, %{}, fn %Step{as: persona, body: body} = step, on ->
         opened = for %Open{surface: surface} <- body, do: surface
-        landed = for %Expect{lands_on: surface} <- body, surface != nil, do: surface
+
+        landed =
+          for entity <- body, surface = lands_on(entity), surface != nil, do: surface
+
         surface = List.last(opened, Map.get(on, persona))
         {{step, surface}, Map.put(on, persona, List.last(landed, surface))}
       end)
 
     pairs
   end
+
+  # Where an entity leaves its persona: an `expect lands_on:`, or a `back` in the
+  # browser to its `to`.
+  defp lands_on(%Expect{lands_on: surface}), do: surface
+  defp lands_on(%Back{form: nil, to: surface}), do: surface
+  defp lands_on(_entity), do: nil
 
   @doc "An offset declared in `world timestamps:`, in seconds."
   @spec offset_seconds({integer(), atom()}) :: integer()
@@ -308,8 +344,44 @@ defmodule AshJourneys.Ir do
   defp node(%NextStep{form: form}, on),
     do: %{"type" => "next_step", "form" => form, "surface" => string(on)}
 
+  defp node(%Back{form: nil, to: to, anchor: anchor}, on),
+    do: %{"type" => "back", "to" => string(to), "anchor" => anchor, "surface" => string(on)}
+
   defp node(%Back{form: form}, on),
     do: %{"type" => "back", "form" => form, "surface" => string(on)}
+
+  defp node(%PrimaryAction{anchor: anchor, on: binding}, on),
+    do: %{
+      "type" => "primary_action",
+      "anchor" => anchor,
+      "on" => string(binding),
+      "surface" => string(on)
+    }
+
+  defp node(%Reveal{anchor: anchor, on: binding}, on),
+    do: %{
+      "type" => "reveal",
+      "anchor" => anchor,
+      "on" => string(binding),
+      "surface" => string(on)
+    }
+
+  defp node(%SelectCard{anchor: anchor}, on),
+    do: %{"type" => "select_card", "anchor" => anchor, "surface" => string(on)}
+
+  defp node(%Tab{anchor: anchor}, on),
+    do: %{"type" => "tab", "anchor" => anchor, "surface" => string(on)}
+
+  defp node(%Sort{anchor: anchor, direction: direction}, on),
+    do: %{
+      "type" => "sort",
+      "anchor" => anchor,
+      "direction" => string(direction),
+      "surface" => string(on)
+    }
+
+  defp node(%Page{anchor: anchor, to: to}, on),
+    do: %{"type" => "page", "anchor" => anchor, "to" => string(to), "surface" => string(on)}
 
   defp node(%OpenRow{table: table, on: binding}, on),
     do: %{

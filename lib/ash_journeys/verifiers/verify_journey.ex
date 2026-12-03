@@ -9,6 +9,8 @@ defmodule AshJourneys.Verifiers.VerifyJourney do
     * persona and step names are unique, and every step's `as:` names a persona;
     * every step of a documentation journey has narration (a `say`), and each
       `say`'s `%{name}` placeholders and its `ui/1` bindings match one to one;
+    * a `back` names either a wizard form or, for browser history, both `to:` and
+      `anchor:`;
     * every binding a step names (`on:`, `{:row, binding}`, `expect record:`,
       `expect … subject:`) is
       bound by the world or by an earlier `submit … as:`, a `submit` never rebinds
@@ -23,11 +25,14 @@ defmodule AshJourneys.Verifiers.VerifyJourney do
   use Spark.Dsl.Verifier
 
   alias AshJourneys.Dsl.{
+    Back,
     Expect,
     Fill,
     Figure,
     Journey,
     OpenRow,
+    PrimaryAction,
+    Reveal,
     RowAction,
     Say,
     Step,
@@ -279,6 +284,36 @@ defmodule AshJourneys.Verifiers.VerifyJourney do
 
   defp entry(dsl, journey, path, %OpenRow{} = open_row, bound, _confirmed?),
     do: binding(dsl, journey, path, open_row, open_row.on, bound)
+
+  defp entry(dsl, journey, path, %entity{on: on} = step, bound, _confirmed?)
+       when entity in [PrimaryAction, Reveal],
+       do: binding(dsl, journey, path, step, on, bound)
+
+  defp entry(dsl, journey, path, %Back{} = back, _bound, _confirmed?) do
+    case back do
+      %Back{form: form, to: nil, anchor: nil} when is_binary(form) ->
+        []
+
+      %Back{form: nil, to: to, anchor: anchor} when to != nil and is_binary(anchor) ->
+        []
+
+      %Back{form: form} when is_binary(form) ->
+        [
+          err(dsl, journey, back, path, """
+          back #{inspect(form)} steps a wizard back; browser history is `back to: surface, \
+          anchor: "<table>.history"` without a form, so give one or the other\
+          """)
+        ]
+
+      %Back{} ->
+        [
+          err(dsl, journey, back, path, """
+          back needs a wizard form (`back "form"`) or, for browser history, both `to:` \
+          (the surface it returns to) and `anchor:` (its history anchor)\
+          """)
+        ]
+    end
+  end
 
   defp entry(dsl, journey, path, %Submit{as: name} = submit, bound, _confirmed?) do
     if name != nil and name in bound,

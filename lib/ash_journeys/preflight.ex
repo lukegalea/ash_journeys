@@ -17,7 +17,9 @@ defmodule AshJourneys.Preflight do
 
     * every section a step frames, expects to see or names with `ui/1`, and the
       fields of those sections, are drawn;
-    * every table whose primary action a step names with `ui/1` draws one.
+    * every table whose primary action a step names with `ui/1` draws one;
+    * every anchor a step acts through (`AshA2ui.Manifest`'s `anchors`) is in the
+      manifest as the run renders it.
 
   And so is how the journey walks its forms, per persona, from one step to the
   next (an `open` starts the persona afresh):
@@ -42,6 +44,7 @@ defmodule AshJourneys.Preflight do
   """
 
   alias AshJourneys.Dsl.{Back, Expect, Figure, Fill, NextStep, Open, OpenRow, RowAction}
+  alias AshJourneys.Dsl.{Page, PrimaryAction, Reveal, SelectCard, Sort, Tab}
   alias AshJourneys.Dsl.{Say, Step, Submit}
   alias AshJourneys.{Info, Ir, SurfaceLookup, Transitions, Ui}
 
@@ -120,7 +123,38 @@ defmodule AshJourneys.Preflight do
           {[], asked}
       end)
 
-    errors ++ drawn(registry, opts, pair)
+    errors ++ drawn(registry, opts, pair) ++ anchors(registry, opts, pair)
+  end
+
+  # Each anchor a step acts through is in the manifest as the run renders it: the
+  # admin catalog draws sort, page and reveal anchors that the basic one does not.
+  defp anchors(registry, opts, {%Step{name: name, body: body}, surface}) do
+    for entity <- body,
+        {on, anchor, kind} <- anchored(entity, surface),
+        problem = absent_anchor(registry, opts, on, anchor, kind),
+        problem != nil,
+        do: "step #{inspect(name)}: #{problem}"
+  end
+
+  @anchored [PrimaryAction, Reveal, SelectCard, Tab, Sort, Page]
+
+  defp anchored(%Back{form: nil, to: to, anchor: anchor}, _surface) when is_binary(anchor),
+    do: [{to, anchor, :history}]
+
+  defp anchored(%entity{anchor: anchor}, surface) when entity in @anchored do
+    name = entity |> Module.split() |> List.last() |> Macro.underscore() |> String.to_atom()
+    [{surface, anchor, Map.fetch!(AshJourneys.Dsl.anchored_kinds(), name)}]
+  end
+
+  defp anchored(_entity, _surface), do: []
+
+  defp absent_anchor(registry, opts, surface, anchor, kind) do
+    with {:ok, manifest} <- SurfaceLookup.manifest(registry, surface, opts),
+         {:ok, _anchor} <- SurfaceLookup.anchor(manifest, anchor, kind, surface) do
+      nil
+    else
+      {:error, message} -> "#{message} on this catalog"
+    end
   end
 
   defp lookup(registry, surface, id, opts) do
@@ -239,6 +273,9 @@ defmodule AshJourneys.Preflight do
 
   defp walk(_at, %OpenRow{table: table, on: binding}, state),
     do: {[], put_in(state, [:rows, table], binding)}
+
+  # Browser history leaves the page: the persona's open forms and rows go with it.
+  defp walk(_at, %Back{form: nil}, _state), do: {[], fresh()}
 
   defp walk(at, %entity{form: id} = item, state)
        when entity in [Fill, NextStep, Back, Submit] do
