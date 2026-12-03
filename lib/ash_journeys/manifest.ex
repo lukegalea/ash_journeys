@@ -513,16 +513,34 @@ defmodule AshJourneys.Manifest do
     {if(problems == [], do: value), problems}
   end
 
-  @interaction_targets ~w(id form table)
+  @interaction_targets ~w(id form table anchor)
+  @effect_kinds ~w(state revealed landed restored)
 
   defp interaction(map, path) do
-    plain(map, path, ~w(node type surface status record) ++ @interaction_targets,
+    plain(map, path, ~w(node type surface status record effect) ++ @interaction_targets,
       required: %{
         "node" => Json.integer(0),
         "type" => Json.string(),
         "status" => Json.check(&(&1 in ~w(performed failed)), "performed or failed")
       },
-      optional: Map.new(["surface", "record" | @interaction_targets], &{&1, Json.string()})
+      optional:
+        ["surface", "record" | @interaction_targets]
+        |> Map.new(&{&1, Json.string()})
+        |> Map.put("effect", Json.object(&effect/2))
+    )
+  end
+
+  # What an interaction through an anchor changed: the state it read before and
+  # after (each as the runner recorded it, a string), at `path` when it is one.
+  defp effect(map, path) do
+    text = Json.check(&is_binary/1, "a string")
+
+    plain(map, path, ~w(kind path before after),
+      required: %{
+        "kind" => Json.check(&(&1 in @effect_kinds), Enum.join(@effect_kinds, ", ")),
+        "after" => text
+      },
+      optional: %{"path" => Json.string(), "before" => text}
     )
   end
 
