@@ -52,7 +52,10 @@ defmodule AshJourneys.CriterionTest do
 
     test "declarations or a lock that cannot be read are insufficient", %{opts: opts} do
       assert %{"verdict" => "insufficient", "reasons" => ["bad declaration"]} =
-               Criterion.verdict(named(@journey), Keyword.put(opts, :declared, {:error, ["bad declaration"]}))
+               Criterion.verdict(
+                 named(@journey),
+                 Keyword.put(opts, :declared, {:error, ["bad declaration"]})
+               )
 
       assert %{"verdict" => "insufficient", "reasons" => ["no lock"]} =
                Criterion.verdict(named(@journey), Keyword.put(opts, :lock, {:error, ["no lock"]}))
@@ -67,7 +70,12 @@ defmodule AshJourneys.CriterionTest do
     test "touched/2 adds a criterion per touched journey the goal does not name" do
       impact = %{
         journeys: [
-          %{id: @journey, reasons: [%{symbol: "action:Member.revoke", change: "changed", via: ["surface:members"]}]},
+          %{
+            id: @journey,
+            reasons: [
+              %{symbol: "action:Member.revoke", change: "changed", via: ["surface:members"]}
+            ]
+          },
           %{id: "remove_a_person", reasons: []}
         ]
       }
@@ -77,17 +85,31 @@ defmodule AshJourneys.CriterionTest do
       assert named["id"] == "item/AC-" <> @journey
       assert named["touched"] == ["action:Member.revoke changed (via surface:members)"]
 
-      assert %{"id" => "journeys/remove_a_person", "version" => 1, "journey" => "remove_a_person", "touched" => []} =
+      assert %{
+               "id" => "journeys/remove_a_person",
+               "version" => 1,
+               "journey" => "remove_a_person",
+               "touched" => []
+             } =
                extra
     end
 
     test "a touched journey whose approved run predates the change is insufficient", %{opts: opts} do
       opts = Keyword.merge(opts, touched: [@journey], commit: String.duplicate("a", 40))
 
-      assert [%{"id" => "journeys/" <> @journey, "verdict" => "insufficient", "reasons" => reasons}] =
+      assert [
+               %{
+                 "id" => "journeys/" <> @journey,
+                 "verdict" => "insufficient",
+                 "reasons" => reasons
+               }
+             ] =
                Criterion.entries([], opts)
 
-      assert Enum.any?(reasons, &(&1 =~ "en: touched by the change; approved run ci-1 is of 0123456789ab"))
+      assert Enum.any?(
+               reasons,
+               &(&1 =~ "en: touched by the change; approved run ci-1 is of 0123456789ab")
+             )
     end
 
     test "a touched journey with no commit to walk it on is insufficient", %{opts: opts} do
@@ -101,9 +123,18 @@ defmodule AshJourneys.CriterionTest do
     end
 
     test "a touched journey whose approved run is of the change is met", %{opts: opts} do
-      opts = Keyword.merge(opts, touched: %{"journeys" => [%{"id" => @journey}]}, commit: Runs.commit())
+      opts =
+        Keyword.merge(opts,
+          touched: %{"journeys" => [%{"id" => @journey}]},
+          commit: Runs.commit()
+        )
 
-      assert [%{"verdict" => "met", "reasons" => ["en: approved run ci-1 of the change proves it"]}] =
+      assert [
+               %{
+                 "verdict" => "met",
+                 "reasons" => ["en: approved run ci-1 of the change proves it"]
+               }
+             ] =
                Criterion.entries([named(@journey, %{"locales" => ["en"]})], opts)
     end
 
@@ -112,7 +143,10 @@ defmodule AshJourneys.CriterionTest do
       opts = [root: root, declared: {:ok, declared}]
 
       assert Criterion.entries([named(@journey, %{"locales" => ["en"]})], opts) ==
-               Criterion.entries([named(@journey, %{"locales" => ["en"]})], Keyword.put(opts, :lock, {:ok, lock}))
+               Criterion.entries(
+                 [named(@journey, %{"locales" => ["en"]})],
+                 Keyword.put(opts, :lock, {:ok, lock})
+               )
     end
   end
 end
