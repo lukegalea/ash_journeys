@@ -5,6 +5,7 @@ defmodule AshJourneys.Info do
       AshJourneys.Info.journeys(MyApp.Journeys.Offboarding)
       AshJourneys.Info.ir(MyApp.Journeys.Offboarding, :revoke_a_leavers_access)
       AshJourneys.Info.hash(MyApp.Journeys.Offboarding, :revoke_a_leavers_access)
+      AshJourneys.Info.blockers(MyApp.Journeys.Offboarding, :restore_an_archived_record)
   """
 
   use Spark.InfoGenerator, extension: AshJourneys.Dsl, sections: [:journeys]
@@ -30,6 +31,27 @@ defmodule AshJourneys.Info do
   @doc "The content hash of the journey named `name` (`AshJourneys.Ir.hash/1`)."
   @spec hash(module(), atom()) :: String.t()
   def hash(module, name), do: module |> ir(name) |> Ir.hash()
+
+  @doc """
+  The pending reason of the journey named `name` (`AshJourneys.Pending`), or `nil`
+  when it is not pending.
+  """
+  @spec pending(module(), atom()) :: String.t() | nil
+  def pending(module, name), do: journey!(module, name).pending
+
+  @doc """
+  What the journey named `name` waits for: each reference it makes that the host
+  does not declare yet (`t:AshJourneys.Pending.blocker/0`), as plain data. A
+  pending journey that verified has at least one; any other journey that verified
+  has none.
+  """
+  @spec blockers(module(), atom()) :: [AshJourneys.Pending.blocker()]
+  def blockers(module, name) do
+    AshJourneys.Verifiers.VerifyReferences.blockers(
+      module.spark_dsl_config(),
+      journey!(module, name)
+    )
+  end
 
   @doc "The module's `AshJourneys.SurfaceRegistry` (its `surfaces:` option)."
   @spec surface_registry(module()) :: module()

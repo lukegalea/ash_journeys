@@ -127,6 +127,18 @@ defmodule AshJourneys.Ir do
   IR has no `"kind"`. A documentation journey always names one, so every IR made
   before purposes existed is made the same now, byte for byte.
 
+  ## Pending
+
+  A pending journey (`AshJourneys.Pending`) has its reason in the IR as
+  `"pending"`; a journey that is not pending has no `"pending"`, so its IR, and its
+  hash, are what they were before `pending` existed.
+
+      "pending" => "needs archived records in the demo world"
+
+  The reason is part of the hash. A pending journey is never run or approved, so
+  no evidence ever names a pending hash, and removing `pending` gives the hash of
+  the journey as it now declares itself, which is what a run must then prove.
+
   ## Process tasks
 
   An `expect` with `task:` adds a `task` node after the expect node (and after its
@@ -192,6 +204,7 @@ defmodule AshJourneys.Ir do
     }
     |> put_present("kind", journey.kind && Atom.to_string(journey.kind))
     |> put_present("purpose", Purpose.ir(journey.purpose))
+    |> put_present("pending", journey.pending)
   end
 
   # Purposes, and a kind, came after the first journeys were approved: each is in the

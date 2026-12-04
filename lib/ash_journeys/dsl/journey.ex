@@ -9,6 +9,7 @@ defmodule AshJourneys.Dsl.Journey do
     :goal,
     :outcome,
     :world,
+    :pending,
     purpose: [:docs],
     locales: [],
     metadata: [],
@@ -28,6 +29,7 @@ defmodule AshJourneys.Dsl.Journey do
           world: AshJourneys.Dsl.World.t() | nil,
           locales: [atom()],
           metadata: keyword(),
+          pending: String.t() | nil,
           personas: [AshJourneys.Dsl.Persona.t()],
           steps: [AshJourneys.Dsl.Step.t()]
         }

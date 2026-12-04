@@ -21,13 +21,14 @@ defmodule AshJourneys.Index do
 
   A journey whose purposes do not include `:docs` (`AshJourneys.Purpose`) is never
   proven: `status/5` and `guide/5` give it the refusal `:not_docs`, with its
-  reason, and `for_surface/2` leaves it out.
+  reason, and `for_surface/2` leaves it out. Nor is a pending journey
+  (`AshJourneys.Pending`): its refusal is `:pending`.
 
   The commit a proof names is the one the approved run's manifest recorded, never
   the repository's current state: nothing here reads git.
   """
 
-  alias AshJourneys.{Info, Lock, Manifest, Purpose, SurfaceLookup, Transitions}
+  alias AshJourneys.{Info, Lock, Manifest, Pending, Purpose, SurfaceLookup, Transitions}
 
   # The body node types that act on the surface the persona is on.
   @acts ~w(row_action fill next_step back submit open_row search) ++
@@ -263,7 +264,8 @@ defmodule AshJourneys.Index do
   @doc """
   The ids of the `declared` documentation journeys (`AshJourneys.Purpose.docs?/1`)
   that open, land on or act on `surface` (an id, as an atom or a string), sorted.
-  A journey whose purposes do not include `:docs` is never offered to a reader.
+  A journey whose purposes do not include `:docs`, or a pending one
+  (`AshJourneys.Pending`), is never offered to a reader.
   """
   @spec for_surface(Lock.declared(), atom() | String.t()) :: [String.t()]
   def for_surface(declared, surface) do
@@ -271,6 +273,7 @@ defmodule AshJourneys.Index do
 
     for {id, %{ir: ir}} <- Enum.sort(declared),
         Purpose.docs?(ir),
+        not Pending.pending?(ir),
         surface in surfaces(ir),
         do: id
   end

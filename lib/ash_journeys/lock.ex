@@ -55,7 +55,7 @@ defmodule AshJourneys.Lock do
   lock hashed, and its text still resolves as the run recorded it.
   """
 
-  alias AshJourneys.{Info, Ir, Json, Purpose}
+  alias AshJourneys.{Info, Ir, Json, Pending, Purpose}
 
   @format 2
   @formats [1, 2]
@@ -165,7 +165,10 @@ defmodule AshJourneys.Lock do
   record, so it proves nothing) and `orphaned` (a lock entry no documentation
   journey declares any more) are reported and pass. `not_docs` holds each declared
   journey whose purposes do not include `:docs` (`AshJourneys.Purpose`), with the
-  reason it is never approved: reported, and passes.
+  reason it is never approved: reported, and passes. `pending` holds each pending
+  documentation journey (`AshJourneys.Pending`), with its reason: reported, and
+  passes. A pending journey is not checked, and the lock entries it had before it
+  became pending are neither checked nor orphaned.
   """
   @type status :: %{
           current: [{String.t(), String.t()}],
@@ -175,11 +178,13 @@ defmodule AshJourneys.Lock do
           unapproved: [{String.t(), String.t()}],
           unrecorded: [{String.t(), String.t(), [String.t()]}],
           orphaned: [{String.t(), String.t()}],
-          not_docs: [{String.t(), [String.t()]}]
+          not_docs: [{String.t(), [String.t()]}],
+          pending: [{String.t(), [String.t()]}]
         }
 
   @typedoc "Why `verify/6` refused an approved run."
-  @type refusal :: :unapproved | :unrecorded | :stale | :altered | :drifted | :not_docs
+  @type refusal ::
+          :unapproved | :unrecorded | :stale | :altered | :drifted | :not_docs | :pending
 
   @doc """
   Compares the declared journeys with the approved runs the lock names, under the
@@ -190,6 +195,9 @@ defmodule AshJourneys.Lock do
   def check(root, %__MODULE__{journeys: locked} = lock, declared, opts \\ []) do
     {documented, not_docs} =
       declared |> Enum.sort() |> Enum.split_with(fn {_id, %{ir: ir}} -> Purpose.docs?(ir) end)
+
+    {pending, documented} =
+      Enum.split_with(documented, fn {_id, %{ir: ir}} -> Pending.pending?(ir) end)
 
     statuses =
       for {id, %{ir: ir} = journey} <- documented, locale <- ir["locales"] do
@@ -204,6 +212,7 @@ defmodule AshJourneys.Lock do
       for {id, locales} <- Enum.sort(locked),
           {locale, _entry} <- Enum.sort(locales),
           not documented?(declared[id], locale),
+          not pending?(declared[id]),
           do: {id, locale}
 
     Map.merge(
@@ -215,7 +224,8 @@ defmodule AshJourneys.Lock do
         unapproved: [],
         unrecorded: [],
         orphaned: orphaned,
-        not_docs: for({id, %{ir: ir}} <- not_docs, do: {id, [Purpose.refusal(ir)]})
+        not_docs: for({id, %{ir: ir}} <- not_docs, do: {id, [Purpose.refusal(ir)]}),
+        pending: for({id, %{ir: ir}} <- pending, do: {id, [Pending.refusal(ir)]})
       },
       Enum.group_by(statuses, &elem(&1, 0), &elem(&1, 1))
     )
@@ -223,6 +233,9 @@ defmodule AshJourneys.Lock do
 
   defp documented?(nil, _locale), do: false
   defp documented?(%{ir: ir}, locale), do: Purpose.docs?(ir) and locale in ir["locales"]
+
+  defp pending?(nil), do: false
+  defp pending?(%{ir: ir}), do: Pending.pending?(ir)
 
   @doc """
   Whether the approved run the lock names for journey `id` (`journey`, its
@@ -236,6 +249,8 @@ defmodule AshJourneys.Lock do
     * `:not_docs` when the journey's purposes do not include `:docs`
       (`AshJourneys.Purpose`): such a journey is never approved or published,
       whatever the lock says;
+    * `:pending` when the journey is pending (`AshJourneys.Pending`): it is never
+      run, approved or published until `pending` is removed, whatever the lock says;
     * `:unapproved` when the lock names none;
     * `:stale` when the declaration's hash is not the one approved, or the run is
       from another browser build than the one the lock pins (after the pin moves,
@@ -273,9 +288,10 @@ defmodule AshJourneys.Lock do
   end
 
   defp documentation(%{ir: ir}) do
-    case Purpose.refusal(ir) do
-      nil -> :ok
-      reason -> {:error, :not_docs, [reason]}
+    case {Purpose.refusal(ir), Pending.refusal(ir)} do
+      {nil, nil} -> :ok
+      {nil, reason} -> {:error, :pending, [reason]}
+      {reason, _pending} -> {:error, :not_docs, [reason]}
     end
   end
 

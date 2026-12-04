@@ -26,6 +26,17 @@ defmodule AshJourneys.Verifiers.VerifyReferences do
   Whether the catalog a run renders draws a section or a primary action is checked
   when the run starts (`AshJourneys.Preflight`), not here.
 
+  When the world says which records it can seed (`c:AshJourneys.World.supplies?/1`),
+  each record a journey's world binds is one it can supply.
+
+  ## Pending journeys
+
+  A reference to something the host does not declare yet (a surface, a manifest id
+  or a world binding, as `AshJourneys.Pending` lists them) is an error for a journey
+  that is not pending. For a pending journey it is one of its blockers
+  (`blockers/2`), and every other error stays an error. A pending journey with no
+  blocker is an error of its own: it is ready to run, so `pending` must go.
+
   It runs after the module compiles, so reading the registry and building manifests
   adds no compile-time dependency.
   """
@@ -53,25 +64,98 @@ defmodule AshJourneys.Verifiers.VerifyReferences do
     Tab
   }
 
-  alias AshJourneys.{Info, Ir, ProcessLookup, SurfaceLookup, Ui}
+  alias AshJourneys.Dsl.Journey
+  alias AshJourneys.{Info, Ir, Pending, ProcessLookup, SurfaceLookup, Ui}
   alias AshJourneys.Verifiers.Errors
 
   @impl true
   def verify(dsl_state) do
-    registry = Spark.Dsl.Verifier.get_persisted(dsl_state, :surfaces)
+    case registry(dsl_state) do
+      # An unusable registry is VerifyHosts' error to report.
+      nil ->
+        :ok
 
-    # An unusable registry is VerifyHosts' error to report.
-    if Code.ensure_loaded?(registry) and function_exported?(registry, :surface, 1) do
-      dsl_state
-      |> Info.journeys()
-      |> Enum.flat_map(fn journey ->
-        journey
-        |> Ir.step_surfaces()
-        |> Enum.flat_map(&step(dsl_state, registry, journey.name, &1))
-      end)
-      |> Errors.result()
+      registry ->
+        dsl_state
+        |> Info.journeys()
+        |> Enum.flat_map(&outcome(dsl_state, &1, problems(dsl_state, registry, &1)))
+        |> Errors.result()
+    end
+  end
+
+  @doc """
+  The blockers of `journey` as declared in `dsl` (a verifier's DSL state, or a
+  module's `spark_dsl_config/0`): each reference it makes that the host does not
+  declare yet (`AshJourneys.Pending`). `AshJourneys.Info.blockers/2` reads it.
+  """
+  @spec blockers(map(), Journey.t()) :: [Pending.blocker()]
+  def blockers(dsl, %Journey{} = journey) do
+    case registry(dsl) do
+      nil -> []
+      registry -> for {:blocker, blocker, _error} <- problems(dsl, registry, journey), do: blocker
+    end
+  end
+
+  defp registry(dsl) do
+    registry = Spark.Dsl.Verifier.get_persisted(dsl, :surfaces)
+
+    if Code.ensure_loaded?(registry) and function_exported?(registry, :surface, 1),
+      do: registry
+  end
+
+  # Each problem is an error, or `{:blocker, blocker, error}` for a reference the
+  # host does not declare yet.
+  defp problems(dsl, registry, journey) do
+    problems =
+      bindings(dsl, journey) ++
+        (journey
+         |> Ir.step_surfaces()
+         |> Enum.flat_map(&step(dsl, registry, journey.name, &1)))
+
+    Enum.uniq_by(problems, fn
+      {:blocker, %{kind: kind, id: id, surface: surface}, _error} -> {kind, id, surface}
+      error -> error
+    end)
+  end
+
+  defp outcome(_dsl, %Journey{pending: nil}, problems),
+    do: Enum.map(problems, &as_error/1)
+
+  defp outcome(dsl, %Journey{} = journey, []) do
+    [
+      Errors.error(
+        dsl,
+        journey,
+        [journey.name],
+        "journey #{inspect(journey.name)} is ready to run: remove `pending` " <>
+          "(#{inspect(journey.pending)}); every reference it makes resolves"
+      )
+    ]
+  end
+
+  defp outcome(_dsl, %Journey{}, problems),
+    do: for(%Spark.Error.DslError{} = e <- problems, do: e)
+
+  defp as_error({:blocker, _blocker, error}), do: error
+  defp as_error(error), do: error
+
+  # Each record the world binds is one the world can supply, when it says which
+  # (`c:AshJourneys.World.supplies?/1`).
+  defp bindings(_dsl, %Journey{world: nil}), do: []
+
+  defp bindings(dsl, %Journey{world: world} = journey) do
+    host = Spark.Dsl.Verifier.get_persisted(dsl, :world)
+
+    if Code.ensure_loaded?(host) and function_exported?(host, :supplies?, 1) do
+      for {name, ref} <- world.bind, not host.supplies?(ref) do
+        message =
+          "world binding #{inspect(name)}: #{inspect(host)} cannot supply #{inspect(ref)}"
+
+        {:blocker, %{kind: :binding, id: name, surface: nil, step: nil, message: message},
+         Errors.error(dsl, world, [journey.name, :world], message)}
+      end
     else
-      :ok
+      []
     end
   end
 
@@ -81,6 +165,7 @@ defmodule AshJourneys.Verifiers.VerifyReferences do
       registry: registry,
       processes: Spark.Dsl.Verifier.get_persisted(dsl, :processes),
       path: [journey, :step, step.name],
+      step: step.name,
       surface: surface
     }
 
@@ -94,8 +179,11 @@ defmodule AshJourneys.Verifiers.VerifyReferences do
 
   defp body(at, %RowAction{id: id} = action, _resource) do
     case row_action(at, id) do
-      {:ok, _action} -> []
-      {:error, message} -> [err(at, action, "row action #{inspect(id)}: #{message}")]
+      {:ok, _action} ->
+        []
+
+      {:error, message} ->
+        [classify(at, action, [{:row_action, id}], "row action #{inspect(id)}: #{message}")]
     end
   end
 
@@ -104,9 +192,10 @@ defmodule AshJourneys.Verifiers.VerifyReferences do
          ids = Enum.map(manifest.tables, & &1.id),
          false <- table in ids do
       [
-        err(
+        classify(
           at,
           figure,
+          [{:table, table}],
           "surface #{inspect(at.surface)} has no table #{inspect(table)} (it has #{inspect(ids)})"
         )
       ]
@@ -116,9 +205,10 @@ defmodule AshJourneys.Verifiers.VerifyReferences do
 
       {:error, message} ->
         [
-          err(
+          classify(
             at,
             figure,
+            [{:table, table}],
             "figure #{inspect(figure.name)} frames table #{inspect(table)}: #{message}"
           )
         ]
@@ -127,19 +217,30 @@ defmodule AshJourneys.Verifiers.VerifyReferences do
 
   defp body(at, %Figure{frame: {kind, id}} = figure, _resource) when kind in [:form, :section] do
     lookup = if kind == :form, do: &SurfaceLookup.form/3, else: &SurfaceLookup.section/3
+    what = "figure #{inspect(figure.name)} frames #{kind} #{inspect(id)}"
 
-    declared(at, figure, "figure #{inspect(figure.name)} frames #{kind} #{inspect(id)}", fn m ->
+    declared(at, figure, what, [{kind, id}], fn m ->
       with {:ok, _} <- lookup.(m, id, at.surface), do: []
     end)
   end
 
   defp body(at, %Fill{form: form, values: values} = fill, _resource) do
-    declared(at, fill, "fill #{inspect(form)}", fn manifest ->
+    declared(at, fill, "fill #{inspect(form)}", [{:form, form}], fn manifest ->
       with {:ok, form} <- SurfaceLookup.form(manifest, form, at.surface) do
         Enum.flat_map(values, fn {name, value} ->
           case fill_value(form, name, value) do
-            :ok -> []
-            {:error, message} -> [err(at, fill, "fill #{inspect(form.id)}: #{message}")]
+            :ok ->
+              []
+
+            {:error, message} ->
+              [
+                classify(
+                  at,
+                  fill,
+                  [{:field, form.id, name}],
+                  "fill #{inspect(form.id)}: #{message}"
+                )
+              ]
           end
         end)
       end
@@ -147,7 +248,7 @@ defmodule AshJourneys.Verifiers.VerifyReferences do
   end
 
   defp body(at, %Submit{form: form} = submit, _resource) do
-    declared(at, submit, "submit #{inspect(form)}", fn manifest ->
+    declared(at, submit, "submit #{inspect(form)}", [{:form, form}], fn manifest ->
       with {:ok, _form} <- SurfaceLookup.form(manifest, form, at.surface), do: []
     end)
   end
@@ -173,7 +274,7 @@ defmodule AshJourneys.Verifiers.VerifyReferences do
   defp body(at, %entity{form: form} = walk, _resource) when entity in [NextStep, Back] do
     what = if entity == NextStep, do: "next_step", else: "back"
 
-    declared(at, walk, "#{what} #{inspect(form)}", fn manifest ->
+    declared(at, walk, "#{what} #{inspect(form)}", [{:form, form}], fn manifest ->
       case SurfaceLookup.form(manifest, form, at.surface) do
         {:ok, %{steps: []}} ->
           {:error, "the form has no steps; #{what} walks a stepped form"}
@@ -188,13 +289,13 @@ defmodule AshJourneys.Verifiers.VerifyReferences do
   end
 
   defp body(at, %OpenRow{table: table} = open_row, _resource) do
-    declared(at, open_row, "open_row #{inspect(table)}", fn manifest ->
+    declared(at, open_row, "open_row #{inspect(table)}", [{:table, table}], fn manifest ->
       with {:ok, _table} <- SurfaceLookup.table(manifest, table, at.surface), do: []
     end)
   end
 
   defp body(at, %Search{table: table} = search, _resource) do
-    declared(at, search, "search #{inspect(table)}", fn manifest ->
+    declared(at, search, "search #{inspect(table)}", [{:table, table}], fn manifest ->
       case SurfaceLookup.table(manifest, table, at.surface) do
         {:ok, %{search: nil}} ->
           {:error, "the table has no search box; give its query `search_fields`"}
@@ -219,7 +320,13 @@ defmodule AshJourneys.Verifiers.VerifyReferences do
 
     shows =
       Enum.flat_map(expect.shows, fn shown ->
-        declared(at, expect, "expect shows #{inspect(shown)}", &shown(&1, shown, at.surface))
+        declared(
+          at,
+          expect,
+          "expect shows #{inspect(shown)}",
+          refs(shown),
+          &shown(&1, shown, at.surface)
+        )
       end)
 
     landed ++ actions ++ shows ++ task(at, expect)
@@ -249,23 +356,107 @@ defmodule AshJourneys.Verifiers.VerifyReferences do
   # The anchor a step acts through is on the surface's declared manifest, and of
   # the kind the step needs.
   defp anchored(at, entity, what, anchor, kind) do
-    declared(at, entity, "#{what} #{inspect(anchor)}", fn manifest ->
+    declared(at, entity, "#{what} #{inspect(anchor)}", [{:anchor, anchor}], fn manifest ->
       with {:ok, _anchor} <- SurfaceLookup.anchor(manifest, anchor, kind, at.surface), do: []
     end)
   end
 
-  # Runs `check` on the surface's declared manifest: a list of errors already
-  # located, or `{:error, message}` to locate on `entity` after `what`.
-  defp declared(at, entity, what, check) do
+  # Runs `check` on the surface's declared manifest: a list of problems already
+  # located, or `{:error, message}` to locate on `entity` after `what`, a blocker
+  # when one of `refs` (what the check needs) is not declared.
+  defp declared(at, entity, what, refs, check) do
     result =
       with {:ok, manifest} <- SurfaceLookup.declared(at.registry, at.surface),
            do: check.(manifest)
 
     case result do
-      {:error, message} -> [err(at, entity, "#{what}: #{message}")]
-      errors -> errors
+      {:error, message} -> [classify(at, entity, refs, "#{what}: #{message}")]
+      problems -> problems
     end
   end
+
+  # The error `message` about `entity`, or a blocker carrying it when the first of
+  # `refs` the host does not declare is missing: the surface itself, then each ref
+  # in order (a form or section before its field, a table before its primary action).
+  defp classify(at, entity, refs, message) do
+    error = err(at, entity, message)
+
+    case Enum.find_value(refs, &absent(at, &1)) do
+      nil ->
+        error
+
+      {kind, id, surface} ->
+        {:blocker, %{kind: kind, id: id, surface: surface, step: at.step, message: message},
+         error}
+    end
+  end
+
+  # What `ref` needs that the host does not declare, as `{kind, id, surface}`, or nil.
+  # A surface that is not an A2UI one, or a step with no surface open, is an error,
+  # never a blocker.
+  defp absent(at, {:surface, id}),
+    do: if(SurfaceLookup.known?(at.registry, id), do: nil, else: {:surface, id, nil})
+
+  defp absent(%{surface: nil}, _ref), do: nil
+
+  defp absent(at, ref) do
+    if SurfaceLookup.known?(at.registry, at.surface) do
+      case SurfaceLookup.declared(at.registry, at.surface) do
+        {:ok, manifest} -> if declares?(manifest, ref), do: nil, else: missing(ref, at.surface)
+        {:error, _message} -> nil
+      end
+    else
+      {:surface, at.surface, nil}
+    end
+  end
+
+  defp missing({:container, id}, surface), do: {:form_or_section, id, surface}
+  defp missing({:field, container, name}, surface), do: {:field, {container, name}, surface}
+  defp missing({:step, form, step}, surface), do: {:step, {form, step}, surface}
+  defp missing({kind, id}, surface), do: {kind, id, surface}
+
+  defp declares?(manifest, {:row_action, id}), do: has?(manifest.row_actions, id)
+  defp declares?(manifest, {:table, id}), do: has?(manifest.tables, id)
+  defp declares?(manifest, {:form, id}), do: has?(manifest.forms, id)
+  defp declares?(manifest, {:section, id}), do: has?(manifest.sections, id)
+
+  defp declares?(manifest, {:container, id}),
+    do: has?(manifest.forms, id) or has?(manifest.sections, id)
+
+  defp declares?(manifest, {:field, container, name}) do
+    case Enum.find(manifest.forms ++ manifest.sections, &(&1.id == container)) do
+      nil -> false
+      %{fields: fields} -> Enum.any?(fields, &(&1.name == name))
+    end
+  end
+
+  defp declares?(manifest, {:step, form, step}) do
+    case Enum.find(manifest.forms, &(&1.id == form)) do
+      nil -> false
+      %{steps: steps} -> has?(steps, step)
+    end
+  end
+
+  defp declares?(manifest, {:primary_action, table}) do
+    case Enum.find(manifest.tables, &(&1.id == table)) do
+      nil -> false
+      table -> table.primary_action != nil
+    end
+  end
+
+  # An anchor of another kind is declared, and the error says so. A manifest from
+  # an ash_a2ui older than its `anchors` cannot say: that is an error too.
+  defp declares?(manifest, {:anchor, id}) do
+    case Map.fetch(manifest, :anchors) do
+      {:ok, anchors} -> has?(anchors, id)
+      :error -> true
+    end
+  end
+
+  defp has?(items, id), do: Enum.any?(items, &(&1.id == id))
+
+  defp refs({:section, id}), do: [{:section, id}]
+  defp refs({:field, container, name}), do: [{:container, container}, {:field, container, name}]
 
   # A fill value must be one of the form's fields, which an action input backs, and
   # cast to that input's type within its constraints.
@@ -352,12 +543,28 @@ defmodule AshJourneys.Verifiers.VerifyReferences do
     Enum.flat_map(bindings, fn
       {_name, %Ui{target: {:row_action, id}}} ->
         case row_action(at, id) do
-          {:ok, _action} -> []
-          {:error, message} -> [err(at, say, "ui({:row_action, #{inspect(id)}}): #{message}")]
+          {:ok, _action} ->
+            []
+
+          {:error, message} ->
+            [
+              classify(
+                at,
+                say,
+                [{:row_action, id}],
+                "ui({:row_action, #{inspect(id)}}): #{message}"
+              )
+            ]
         end
 
       {_name, %Ui{target: target}} when is_tuple(target) ->
-        declared(at, say, "ui(#{inspect(target)})", &label_target(&1, target, at.surface))
+        declared(
+          at,
+          say,
+          "ui(#{inspect(target)})",
+          label_refs(target),
+          &label_target(&1, target, at.surface)
+        )
 
       {_name, %Ui{target: surface}} ->
         surface(at, say, surface)
@@ -368,6 +575,10 @@ defmodule AshJourneys.Verifiers.VerifyReferences do
   end
 
   defp narration(_at, _note), do: []
+
+  defp label_refs({:step, form, step}), do: [{:form, form}, {:step, form, step}]
+  defp label_refs({:primary_action, table}), do: [{:table, table}, {:primary_action, table}]
+  defp label_refs(target), do: refs(target)
 
   defp label_target(manifest, {:field, container, name}, surface),
     do: shown(manifest, {:field, container, name}, surface)
@@ -392,7 +603,14 @@ defmodule AshJourneys.Verifiers.VerifyReferences do
   defp surface(at, entity, id) do
     if SurfaceLookup.known?(at.registry, id),
       do: [],
-      else: [err(at, entity, "#{inspect(id)} is not a surface in #{inspect(at.registry)}")]
+      else: [
+        classify(
+          at,
+          entity,
+          [{:surface, id}],
+          "#{inspect(id)} is not a surface in #{inspect(at.registry)}"
+        )
+      ]
   end
 
   defp row_action(at, id) do
@@ -421,8 +639,14 @@ defmodule AshJourneys.Verifiers.VerifyReferences do
 
       nil ->
         case SurfaceLookup.manifest(at.registry, at.surface, []) do
-          {:ok, manifest} -> manifest.resource
-          {:error, message} -> {:none, message}
+          {:ok, manifest} ->
+            manifest.resource
+
+          # An unknown surface is reported where it is opened.
+          {:error, message} ->
+            if at.surface != nil and not SurfaceLookup.known?(at.registry, at.surface),
+              do: :unresolved,
+              else: {:none, message}
         end
     end
   end

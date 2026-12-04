@@ -6,6 +6,7 @@ defmodule AshJourneys.Verifiers.VerifyJourney do
       JSON data;
     * its purposes (`AshJourneys.Purpose`) are known, given, and each given once,
       and a documentation journey (`:docs` among them) names its `kind`;
+    * a pending journey (`AshJourneys.Pending`) gives a reason that is not blank;
     * persona and step names are unique, and every step's `as:` names a persona;
     * every step of a documentation journey has narration (a `say`), and each
       `say`'s `%{name}` placeholders and its `ui/1` bindings match one to one;
@@ -98,7 +99,20 @@ defmodule AshJourneys.Verifiers.VerifyJourney do
           [err(dsl, journey, journey, [], "metadata must be JSON data: #{Exception.message(e)}")]
       end
 
-    locales ++ metadata ++ purposes(dsl, journey)
+    locales ++ metadata ++ purposes(dsl, journey) ++ pending(dsl, journey)
+  end
+
+  defp pending(_dsl, %Journey{pending: nil}), do: []
+
+  defp pending(dsl, %Journey{pending: reason} = journey) do
+    if String.trim(reason) == "",
+      do: [
+        err(dsl, journey, journey, [], """
+        journey #{inspect(journey.name)} is pending with a blank reason; say what it \
+        waits for, as in pending "needs archived records in the world"\
+        """)
+      ],
+      else: []
   end
 
   defp purposes(dsl, %Journey{purpose: purposes} = journey) do
