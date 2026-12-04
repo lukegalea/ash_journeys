@@ -28,7 +28,7 @@ defmodule AshJourneys.MixProject do
   defp deps do
     [
       {:spark, "~> 2.7"},
-      {:ash, "~> 3.37"},
+      {:ash, "~> 3.39"},
       {:gettext, "~> 1.0"},
       {:expo, "~> 1.0"},
       {:jason, "~> 1.4"},
