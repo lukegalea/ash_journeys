@@ -19,7 +19,10 @@ defmodule AshJourneys.OperatedRunTest do
         started_at: ~U[2026-12-02 09:00:00Z],
         finished_at: ~U[2026-12-02 09:04:00Z],
         steps:
-          Enum.map(ran.steps, &%{&1 | figures: [], cursor: nil, correlation_id: nil, span_ids: []})
+          Enum.map(
+            ran.steps,
+            &%{&1 | figures: [], cursor: nil, correlation_id: nil, span_ids: []}
+          )
     }
 
     release = %{
@@ -72,7 +75,9 @@ defmodule AshJourneys.OperatedRunTest do
             deployed_at: "yesterday",
             environment: nil
           ] do
-        capture = OperatedRun.capture(ctx.operated, ctx.ir, %{ctx.release | key => bad}, ctx.proof)
+        capture =
+          OperatedRun.capture(ctx.operated, ctx.ir, %{ctx.release | key => bad}, ctx.proof)
+
         refute capture.evidence?, "#{key} = #{inspect(bad)} was evidence"
         assert :unknown_release in codes(capture)
         assert capture.verdict == :unknown
@@ -81,14 +86,22 @@ defmodule AshJourneys.OperatedRunTest do
 
     test "a host that did not say whether the release is still live says nothing", ctx do
       capture =
-        OperatedRun.capture(ctx.operated, ctx.ir, Map.delete(ctx.release, :superseded_at), ctx.proof)
+        OperatedRun.capture(
+          ctx.operated,
+          ctx.ir,
+          Map.delete(ctx.release, :superseded_at),
+          ctx.proof
+        )
 
       assert codes(capture) == [:unknown_release]
     end
 
     test "a release not live for the whole run", ctx do
       late = %{ctx.release | deployed_at: ~U[2026-12-02 09:01:00Z]}
-      assert codes(OperatedRun.capture(ctx.operated, ctx.ir, late, ctx.proof)) == [:unknown_release]
+
+      assert codes(OperatedRun.capture(ctx.operated, ctx.ir, late, ctx.proof)) == [
+               :unknown_release
+             ]
 
       replaced = %{ctx.release | superseded_at: ~U[2026-12-02 09:03:00Z]}
 
@@ -187,7 +200,9 @@ defmodule AshJourneys.OperatedRunTest do
 
     test "captures that are not evidence never count", ctx do
       unproven = OperatedRun.capture(ctx.operated, ctx.ir, ctx.release, [])
-      assert OperatedRun.entry(ctx.criterion, [unproven], locales: ["en"])["verdict"] == "insufficient"
+
+      assert OperatedRun.entry(ctx.criterion, [unproven], locales: ["en"])["verdict"] ==
+               "insufficient"
     end
 
     test "the release must be of the commit and environment asked for", ctx do
