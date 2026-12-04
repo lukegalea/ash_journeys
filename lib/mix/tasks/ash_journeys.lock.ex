@@ -22,7 +22,10 @@ defmodule Mix.Tasks.AshJourneys.Lock do
       or for a journey that is no longer a documentation journey;
     * `not docs`: a journey whose purposes do not include `:docs`
       (`AshJourneys.Purpose`). It is never approved or published, so it is
-      reported once, not per locale, and passes.
+      reported once, not per locale, and passes;
+    * `pending`: a pending journey (`AshJourneys.Pending`). It is never run,
+      approved or published while it is pending, so it is reported once, with its
+      reason, and passes. Its lock entries are not checked.
 
   With `--check` it exits non-zero when any journey is stale, altered or drifted
   (`AshJourneys.Lock.verify/6`): a documentation page is wrong when it is newer
@@ -78,7 +81,10 @@ defmodule Mix.Tasks.AshJourneys.Lock do
         Enum.map(status.unapproved, fn {id, locale} -> "unapproved  #{id} #{locale}" end) ++
         refused("unrecorded", status.unrecorded) ++
         Enum.map(status.orphaned, fn {id, locale} -> "orphaned    #{id} #{locale}" end) ++
-        Enum.map(status.not_docs, fn {id, [reason | _]} -> "not docs    #{id}: #{reason}" end)
+        Enum.map(status.not_docs, fn {id, [reason | _]} -> "not docs    #{id}: #{reason}" end) ++
+        Enum.map(status.pending, fn {id, [reason | _]} ->
+          "pending     #{id}: #{reason}"
+        end)
 
     Enum.join(["ash_journeys.lock: #{declared} journey(s) declared" | lines], "\n")
   end

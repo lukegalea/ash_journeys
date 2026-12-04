@@ -55,7 +55,7 @@ defmodule AshJourneys.Approval do
   mixes figures from two runs, and never records a hash its files do not have.
   """
 
-  alias AshJourneys.{CiJob, Info, Json, L10n, Lock, Manifest, Purpose, Raster, Run}
+  alias AshJourneys.{CiJob, Info, Json, L10n, Lock, Manifest, Pending, Purpose, Raster, Run}
   alias AshJourneys.Manifest.{Figure, Step}
 
   @typedoc "How a figure compares with the approved run's."
@@ -293,7 +293,8 @@ defmodule AshJourneys.Approval do
   Every reason the run `manifest`, whose figures are in `dir`, cannot be approved
   against `declared` and `lock`, unprefixed. A run of a journey whose purposes do
   not include `:docs` is never approved: its one reason is
-  `AshJourneys.Purpose.refusal/1`'s. `check/4` is this for a candidate;
+  `AshJourneys.Purpose.refusal/1`'s. Nor is a run of a pending journey: its one
+  reason is `AshJourneys.Pending.refusal/1`'s. `check/4` is this for a candidate;
   `AshJourneys.Lock.verify/6` asks it of an approved run. Options are
   `check/4`'s.
   """
@@ -305,7 +306,7 @@ defmodule AshJourneys.Approval do
         ["no configured module declares journey #{manifest.journey}"]
 
       %{ir: ir} = journey ->
-        case Purpose.refusal(ir) do
+        case Purpose.refusal(ir) || Pending.refusal(ir) do
           nil -> documentation_problems(manifest, dir, journey, lock, opts)
           reason -> [reason]
         end
@@ -507,14 +508,18 @@ defmodule AshJourneys.Approval do
   A proof is taken only for an `:operated` run, and an `:operated` run is judged
   only with one: without `opts[:proof]`, its proof is empty, so each step that
   expects a trace is unmeasured.
+
+  A run of a pending journey (`AshJourneys.Pending`) is never judged: its one
+  problem is `AshJourneys.Pending.refusal/1`'s.
   """
   @spec steps_problems(Manifest.t(), map(), Path.t() | :recorded | :none, keyword()) ::
           [String.t()]
   def steps_problems(manifest, ir, figures, opts \\ []) do
-    case {Keyword.fetch(opts, :proof), manifest.environment} do
-      {:error, :operated} -> proven_steps(manifest, ir, figures, [])
-      {:error, _environment} -> measured_steps(manifest, ir, figures, :recorded)
-      {{:ok, proof}, _environment} -> proven_steps(manifest, ir, figures, proof)
+    case {Pending.refusal(ir), Keyword.fetch(opts, :proof), manifest.environment} do
+      {reason, _proof, _environment} when is_binary(reason) -> [reason]
+      {nil, :error, :operated} -> proven_steps(manifest, ir, figures, [])
+      {nil, :error, _environment} -> measured_steps(manifest, ir, figures, :recorded)
+      {nil, {:ok, proof}, _environment} -> proven_steps(manifest, ir, figures, proof)
     end
   end
 

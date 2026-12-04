@@ -20,9 +20,10 @@ defmodule AshJourneys.Export do
 
   These are `AshJourneys.Lock.verify/6`'s refusals.
 
-  A journey whose purposes do not include `:docs` (`AshJourneys.Purpose`) is never
-  published. It does not stop the export: it is left out, and named in `left_out`
-  with the reason, so a page is never dropped without saying so.
+  A journey whose purposes do not include `:docs` (`AshJourneys.Purpose`), or a
+  pending one (`AshJourneys.Pending`), is never published. It does not stop the
+  export: it is left out, and named in `left_out` with the reason, so a page is
+  never dropped without saying so.
 
   ## A page
 
@@ -43,15 +44,15 @@ defmodule AshJourneys.Export do
   is the approved file's bytes.
   """
 
-  alias AshJourneys.{Info, L10n, Lock, Manifest, Purpose, Raster}
+  alias AshJourneys.{Info, L10n, Lock, Manifest, Pending, Purpose, Raster}
 
   @capture_mask {255, 0, 255}
   @neutral {209, 213, 219}
 
   @typedoc """
   Pages and figures to write (`path`s are relative to the output directories), and
-  the journeys left out because they are not documentation journeys, each with its
-  reason.
+  the journeys left out because they are not documentation journeys or are
+  pending, each with its reason.
   """
   @type t :: %{
           pages: [%{path: String.t(), markdown: String.t()}],
@@ -79,7 +80,7 @@ defmodule AshJourneys.Export do
   def pages(root, declared, opts \\ []) do
     with {:ok, lock} <- Lock.read(root) do
       {documented, left_out} =
-        declared |> Enum.sort() |> Enum.split_with(fn {_id, %{ir: ir}} -> Purpose.docs?(ir) end)
+        declared |> Enum.sort() |> Enum.split_with(fn {_id, %{ir: ir}} -> published?(ir) end)
 
       units =
         for {id, journey} <- documented,
@@ -95,7 +96,10 @@ defmodule AshJourneys.Export do
              pages: Enum.map(built, & &1.page),
              figures: built |> Enum.flat_map(& &1.figures) |> Enum.uniq_by(& &1.file),
              left_out:
-               for({id, %{ir: ir}} <- left_out, do: %{journey: id, reason: Purpose.refusal(ir)})
+               for(
+                 {id, %{ir: ir}} <- left_out,
+                 do: %{journey: id, reason: Purpose.refusal(ir) || Pending.refusal(ir)}
+               )
            }}
 
         {:error, problems} ->
@@ -103,6 +107,8 @@ defmodule AshJourneys.Export do
       end
     end
   end
+
+  defp published?(ir), do: Purpose.docs?(ir) and not Pending.pending?(ir)
 
   @doc "Writes the pages under `out` and the figures under `figures`."
   @spec write!(t(), Path.t(), Path.t()) :: :ok

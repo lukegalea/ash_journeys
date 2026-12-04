@@ -4,12 +4,12 @@ defmodule AshJourneys.JourneyGuide.Read do
   # configured journeys (`AshJourneys.Index.guide/5`), narrowed by the action's
   # arguments, then by the query's filter, sort, offset and limit, as
   # `Ash.DataLayer.Simple` applies them. A journey whose purposes do not include
-  # `:docs` is never a guide: the list reads leave it out, and `:get` refuses it
-  # with its reason.
+  # `:docs`, or a pending one, is never a guide: the list reads leave it out, and
+  # `:get` refuses it with its reason.
 
   use Ash.Resource.ManualRead
 
-  alias AshJourneys.{Index, Lock, Purpose}
+  alias AshJourneys.{Index, Lock, Pending, Purpose}
 
   @impl true
   def read(query, _data_layer_query, _opts, context) do
@@ -22,6 +22,7 @@ defmodule AshJourneys.JourneyGuide.Read do
       guides =
         for {id, %{ir: ir} = journey} <- Enum.sort(declared),
             Purpose.docs?(ir),
+            not Pending.pending?(ir),
             args.locale in ir["locales"],
             selected?(args, id, ir) do
           struct(query.resource, Index.guide(root, lock, journey, args.locale))
@@ -36,7 +37,7 @@ defmodule AshJourneys.JourneyGuide.Read do
   defp documented(%{id: id}, declared) do
     case declared[id] do
       %{ir: ir} ->
-        case Purpose.refusal(ir) do
+        case Purpose.refusal(ir) || Pending.refusal(ir) do
           nil -> :ok
           reason -> {:error, ["journey #{id} is not a guide: #{reason}"]}
         end

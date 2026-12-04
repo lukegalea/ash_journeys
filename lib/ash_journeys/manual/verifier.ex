@@ -7,7 +7,8 @@ defmodule AshJourneys.Manual.Verifier do
     * a manual holds at least one journey, each once, and is made in at least one
       locale;
     * every journey it holds is declared by a configured module, and is a
-      documentation journey (its purposes include `:docs`, `AshJourneys.Purpose`);
+      documentation journey (its purposes include `:docs`, `AshJourneys.Purpose`)
+      that is not pending (`AshJourneys.Pending`);
     * every journey it holds declares every locale the manual is made in;
     * every persona its journeys name has exactly one label, and every label names
       one of those personas;
@@ -85,6 +86,16 @@ defmodule AshJourneys.Manual.Verifier do
                 "whose purposes include :docs"
             )
 
+    pending =
+      for {_module, journey} <- known,
+          journey.pending != nil,
+          do:
+            error.(
+              "holds journey #{inspect(journey.name)}, which is pending " <>
+                "(#{inspect(journey.pending)}); a pending journey is never published, " <>
+                "so a manual cannot hold it until `pending` is removed"
+            )
+
     locales =
       for {_module, journey} <- known,
           locale <- manual.locales,
@@ -98,7 +109,8 @@ defmodule AshJourneys.Manual.Verifier do
     empty ++
       repeated ++
       unknown ++
-      not_docs ++ locales ++ personas(dsl_state, manual, known, error) ++ backends(known, error)
+      not_docs ++
+      pending ++ locales ++ personas(dsl_state, manual, known, error) ++ backends(known, error)
   end
 
   defp personas(dsl_state, manual, known, error) do

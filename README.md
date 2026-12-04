@@ -226,6 +226,66 @@ A journey whose purposes do not include `:docs` is never approved or published:
 A journey for every purpose (`[:docs, :acceptance, :regression]`) is published
 exactly as a documentation journey is.
 
+## Pending journeys
+
+A story may need more journeys than the application can run today: some name a
+screen anchor, a table or a world record that does not exist yet. Declare such a
+journey `pending`, with the reason, instead of commenting its steps out:
+
+```elixir
+journey :restore_an_archived_record do
+  version 1
+  kind :how_to
+  pending "needs archived records in the demo world"
+  ...
+end
+```
+
+A pending journey is compiled and verified. A reference the host does not declare
+yet is one of its **blockers** instead of an error:
+
+- a surface id that is not in the host's `AshJourneys.SurfaceRegistry`;
+- a row action, table, form, section, field (of a form or a section), wizard step,
+  table primary action or anchor id that is not in the `AshA2ui.Manifest` its
+  surface declares;
+- a record the world binds that the world says it cannot supply. A world says so
+  with the optional `c:AshJourneys.World.supplies?/1`; for a journey that is not
+  pending, a binding it refuses is a compile error at the `world`.
+
+Everything else fails exactly as it does for any journey: an unknown step kind, a
+misspelt persona or binding, a malformed option, a blank reason, missing narration
+on a documentation journey, an anchor of another kind than the step needs, a `fill`
+value that does not cast, a trace naming an action the resource does not have, a
+process task. Read the blockers as plain data:
+
+```elixir
+AshJourneys.Info.blockers(MyApp.Journeys, :restore_an_archived_record)
+#=> [%{kind: :anchor, id: "records.tab.archived", surface: :records,
+#      step: :find_it, message: ~s(tab "records.tab.archived": surface :records has no …)}]
+```
+
+Once nothing blocks it, a pending journey fails verification (and so
+`mix compile --warnings-as-errors`) with ``journey :restore_an_archived_record is
+ready to run: remove `pending` ``, so nothing stays pending by oversight. Every
+blocker is known when the module compiles, so this needs no browser.
+
+A pending journey is never run, approved or published (`AshJourneys.Pending`):
+
+- a runner skips it, saying why and naming its blockers;
+- `mix ash_journeys.approve` refuses its run, and
+  `AshJourneys.Approval.steps_problems/4` (an operated run's judgement) gives only
+  the refusal;
+- `AshJourneys.Lock.verify/6` refuses it as `:pending`; `mix ash_journeys.lock`
+  reports it once as `pending` and passes, and its old lock entries are neither
+  checked nor orphaned;
+- the export, the guide reads, `Index.for_surface/2`, tours and help articles leave
+  it out or refuse it with the reason, and a manual that holds it does not compile.
+
+Its reason is in the IR as `"pending"`, and so in its hash; a journey that is not
+pending has no `"pending"`, so its hash is what it was before `pending` existed. No
+evidence ever names a pending hash, and removing `pending` gives the hash a run
+must then prove.
+
 ## Runs, approval and the lock
 
 A runner (`ash_browser_tests`) walks a journey and writes a candidate for each

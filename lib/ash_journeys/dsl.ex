@@ -566,6 +566,17 @@ defmodule AshJourneys.Dsl do
         type: :keyword_list,
         default: [],
         doc: "Opaque, JSON-shaped data for the host. This package never reads it."
+      ],
+      pending: [
+        type: :string,
+        doc: """
+        Why the journey cannot run yet (`pending "needs archived records in the
+        world"`): a non-blank reason. A pending journey is compiled and verified, but
+        each reference the host does not declare yet is collected as one of its
+        blockers (`AshJourneys.Info.blockers/2`) instead of failing; once none is
+        left, verification fails until `pending` is removed. It is never run,
+        approved or published (`AshJourneys.Pending`).
+        """
       ]
     ]
   }

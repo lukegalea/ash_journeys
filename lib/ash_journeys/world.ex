@@ -15,6 +15,15 @@ defmodule AshJourneys.World do
   criterion naming the fixture it needs. A world that does not implement it has
   no declared list, and such a package must refuse a fixture it cannot check
   rather than accept it.
+
+  ## What the world can supply (optional)
+
+  `supplies?/1` says whether the world can seed a record reference at all, which
+  may be more than `fixtures/0` lists. Journey verification asks it of every
+  record a journey's world binds (`AshJourneys.Verifiers.VerifyReferences`): a
+  reference it cannot supply fails a journey, and is a blocker of a pending one
+  (`AshJourneys.Pending`). A world that does not implement it is not asked, and a
+  binding it cannot seed fails when the run seeds it.
   """
 
   @typedoc "A record reference a world can bind: `{kind, key}`."
@@ -43,5 +52,12 @@ defmodule AshJourneys.World do
   """
   @callback fixtures() :: [fixture()]
 
-  @optional_callbacks fixtures: 0
+  @doc """
+  Whether this world can seed the record reference `ref` (`{kind, key}`, as a
+  journey's `bind` writes it) today. Optional: see "What the world can supply"
+  above.
+  """
+  @callback supplies?(ref :: fixture()) :: boolean()
+
+  @optional_callbacks fixtures: 0, supplies?: 1
 end
