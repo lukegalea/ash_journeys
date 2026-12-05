@@ -164,10 +164,8 @@ defmodule AshJourneys.CriterionTest do
          %{opts: opts} do
       {:ok, lock} = Lock.read(opts[:root])
 
-      lock = %{
-        lock
-        | journeys: Map.update!(lock.journeys, @journey, &Map.new(&1, fn {l, e} -> {l, %{e | ci: nil}} end))
-      }
+      unrecorded = &Map.new(&1, fn {locale, entry} -> {locale, %{entry | ci: nil}} end)
+      lock = %{lock | journeys: Map.update!(lock.journeys, @journey, unrecorded)}
 
       opts = Keyword.merge(opts, touched: [@journey], tree: Runs.tree(), lock: {:ok, lock})
 
