@@ -94,8 +94,13 @@ defmodule AshJourneys.CriterionTest do
                extra
     end
 
-    test "a touched journey whose approved run predates the change is insufficient", %{opts: opts} do
-      opts = Keyword.merge(opts, touched: [@journey], commit: String.duplicate("a", 40))
+    test "a touched journey whose approved run tested another tree is insufficient", %{opts: opts} do
+      opts =
+        Keyword.merge(opts,
+          touched: [@journey],
+          tree: String.duplicate("a", 40),
+          commit: String.duplicate("b", 40)
+        )
 
       assert [
                %{
@@ -108,34 +113,68 @@ defmodule AshJourneys.CriterionTest do
 
       assert Enum.any?(
                reasons,
-               &(&1 =~ "en: touched by the change; approved run ci-1 is of 0123456789ab")
+               &(&1 =~
+                   "en: touched by the change; approved run ci-1 tested tree fedcba987654, " <>
+                     "not the change's aaaaaaaaaaaa (commit bbbbbbbbbbbb)")
              )
     end
 
-    test "a touched journey with no commit to walk it on is insufficient", %{opts: opts} do
+    test "a touched journey with no tree to walk it on is insufficient", %{opts: opts} do
       opts = Keyword.put(opts, :touched, [@journey])
 
       assert [%{"verdict" => "insufficient", "reasons" => reasons}] =
                Criterion.entries([named(@journey, %{"locales" => ["en"]})], opts)
 
       assert [reason] = reasons
-      assert reason =~ "touched by the change, and the change has no commit"
+      assert reason =~ "touched by the change, and the change has no tree"
     end
 
-    test "a touched journey whose approved run is of the change is met", %{opts: opts} do
+    test "a touched journey whose approved run tested the change's tree is met", %{opts: opts} do
       opts =
         Keyword.merge(opts,
           touched: %{"journeys" => [%{"id" => @journey}]},
+          tree: Runs.tree(),
           commit: Runs.commit()
         )
 
       assert [
                %{
                  "verdict" => "met",
-                 "reasons" => ["en: approved run ci-1 of the change proves it"]
+                 "reasons" => ["en: approved run ci-1 tested the change's tree"]
                }
              ] =
                Criterion.entries([named(@journey, %{"locales" => ["en"]})], opts)
+    end
+
+    test "a squash merge keeps the tree, so the approved run still proves the change",
+         %{opts: opts} do
+      # The squash commit differs from the commit the run tested; its tree does not.
+      opts =
+        Keyword.merge(opts,
+          touched: [@journey],
+          tree: Runs.tree(),
+          commit: String.duplicate("c", 40)
+        )
+
+      assert [%{"verdict" => "met"}] =
+               Criterion.entries([named(@journey, %{"locales" => ["en"]})], opts)
+    end
+
+    test "a touched journey whose approved run recorded no CI job is insufficient",
+         %{opts: opts} do
+      {:ok, lock} = Lock.read(opts[:root])
+
+      lock = %{
+        lock
+        | journeys: Map.update!(lock.journeys, @journey, &Map.new(&1, fn {l, e} -> {l, %{e | ci: nil}} end))
+      }
+
+      opts = Keyword.merge(opts, touched: [@journey], tree: Runs.tree(), lock: {:ok, lock})
+
+      assert [%{"verdict" => "insufficient", "reasons" => reasons}] =
+               Criterion.entries([named(@journey, %{"locales" => ["en"]})], opts)
+
+      assert Enum.all?(reasons, &(&1 =~ "no recorded CI job" or &1 =~ "CI"))
     end
 
     test "the lock is read from the root when not given", %{root: root, declared: declared} do

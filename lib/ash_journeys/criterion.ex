@@ -6,6 +6,12 @@ defmodule AshJourneys.Criterion do
   agent run's done-condition, a review) calls `entries/2` and reads one verdict
   entry per journey.
 
+  These are goal criteria that name a journey, the shape a mission's goal takes
+  (an agent run's done-condition reads them). They are not the criteria an
+  acceptance specification declares, which never name a journey: there, the
+  plan works out which journey steps can evidence a criterion. A host passes
+  this module only the criteria of a goal that names journeys.
+
   ## Named journeys
 
   A criterion that names a journey (`%{"journey" => "revoke_a_leavers_access"}`,
@@ -31,11 +37,16 @@ defmodule AshJourneys.Criterion do
 
   A touched journey, named or not, needs more than a run that still verifies:
   the approved run was walked before the change, so it says nothing about the
-  code the change altered. It is `met` only when its approved run is of the
-  change itself, its lock entry's `commit` equal to the `:commit` option, in
-  every locale; otherwise it is `insufficient`, with the reason, until the
-  journey is walked on the change and approved. With no `:commit` (a change not
-  yet committed) a touched journey is `insufficient`: unknown never passes.
+  code the change altered. It is `met` only when its approved run tested the
+  change itself in every locale: the git tree its CI job recorded
+  (`AshJourneys.CiJob`'s `tree`, in the lock entry's `ci`) equal to the `:tree`
+  option. Trees, not commits, as `AshJourneys.CiJob` compares them: a squash
+  merge rewrites the commit and keeps the tree, so a journey approved on the
+  change's branch still proves the merged change. Otherwise it is
+  `insufficient`, with the reason, until the journey is walked on the change and
+  approved. With no `:tree` (a change not yet committed), or an approved run
+  with no recorded CI job, a touched journey is `insufficient`: unknown never
+  passes.
 
   ## Entries
 
@@ -104,7 +115,9 @@ defmodule AshJourneys.Criterion do
 
     * `:root` (required) — the application's directory (where `priv/journeys` is);
     * `:touched` — the journeys the change touches (`t:touched/0`), default none;
-    * `:commit` — the change's commit, which a touched journey's approved run must be of;
+    * `:tree` — the git tree of the change, which a touched journey's approved run must
+      have tested (`git rev-parse <commit>^{tree}`);
+    * `:commit` — the change's commit, used only to name it in reasons;
     * `:declared` — `{:ok, declared}` or `{:error, reasons}`, default `AshJourneys.Lock.declared/0`;
     * `:lock` — `{:ok, lock}` or `{:error, reasons}`, default `AshJourneys.Lock.read(root)`;
     * `:verify_opts` — a function of the locale giving `AshJourneys.Lock.verify/6`'s
@@ -170,33 +183,47 @@ defmodule AshJourneys.Criterion do
       end
 
     case Lock.verify(root, lock, id, journey, locale, verify_opts) do
-      {:ok, entry, manifest} -> on_change(criterion, entry, manifest, locale, opts[:commit])
+      {:ok, entry, manifest} -> on_change(criterion, entry, manifest, locale, opts)
       {:error, refusal, reasons} -> {:error, "#{locale}: #{refusal}: #{Enum.join(reasons, "; ")}"}
     end
   end
 
-  # A journey the change touches: only an approved run of the change itself proves it.
-  defp on_change(%{"touched" => _}, entry, manifest, locale, commit) do
+  # A journey the change touches: only an approved run that tested the change's tree proves it.
+  defp on_change(%{"touched" => _}, entry, manifest, locale, opts) do
+    tree = opts[:tree]
+    tested = entry |> Map.get(:ci) |> ci_tree()
+
     cond do
-      not is_binary(commit) ->
+      not is_binary(tree) ->
         {:error,
-         "#{locale}: touched by the change, and the change has no commit to walk it on; " <>
+         "#{locale}: touched by the change, and the change has no tree to walk it on; " <>
            "approved run #{manifest.run_id} predates it"}
 
-      entry.commit == commit ->
-        {:ok, "#{locale}: approved run #{manifest.run_id} of the change proves it"}
+      is_nil(tested) ->
+        {:error,
+         "#{locale}: touched by the change; approved run #{manifest.run_id} has no recorded " <>
+           "CI job, so nothing says which tree it tested: walk it on the change and approve it"}
+
+      tested == tree ->
+        {:ok, "#{locale}: approved run #{manifest.run_id} tested the change's tree"}
 
       true ->
         {:error,
-         "#{locale}: touched by the change; approved run #{manifest.run_id} is of " <>
-           "#{short(entry.commit)}, not the change's #{short(commit)}: walk it on the change " <>
-           "and approve it"}
+         "#{locale}: touched by the change; approved run #{manifest.run_id} tested tree " <>
+           "#{short(tested)}, not the change's #{short(tree)}#{of_commit(opts[:commit])}: " <>
+           "walk it on the change and approve it"}
     end
   end
 
   # A named journey the change does not touch: the approved run proves it.
-  defp on_change(_criterion, _entry, manifest, locale, _commit),
+  defp on_change(_criterion, _entry, manifest, locale, _opts),
     do: {:ok, "#{locale}: approved run #{manifest.run_id} proves it"}
+
+  defp ci_tree(%{tree: tree}) when is_binary(tree), do: tree
+  defp ci_tree(_ci), do: nil
+
+  defp of_commit(commit) when is_binary(commit), do: " (commit #{short(commit)})"
+  defp of_commit(_commit), do: ""
 
   defp fold(id, results) do
     case for({:error, reason} <- results, do: reason) do
@@ -249,8 +276,7 @@ defmodule AshJourneys.Criterion do
 
   defp reason(other), do: inspect(other)
 
-  defp short(nil), do: "no commit"
-  defp short(commit) when is_binary(commit), do: String.slice(commit, 0, 12)
+  defp short(sha) when is_binary(sha), do: String.slice(sha, 0, 12)
 
   defp describe(reason) when is_binary(reason), do: reason
   defp describe(reason), do: inspect(reason)
