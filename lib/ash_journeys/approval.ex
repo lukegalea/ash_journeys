@@ -737,14 +737,32 @@ defmodule AshJourneys.Approval do
   defp stalled(%{"stalled_at" => stage}), do: " (stalled at #{stage})"
   defp stalled(_measured), do: ""
 
-  # Every request the step expects is matched by a request it recorded.
+  # Every request the step expects is matched by a request it recorded, and every
+  # request recorded for it was answered below 400, as the manifest records the
+  # browser saw it: the runner's word that the step passed is not read for it.
   defp requests_problems(step, ir_step) do
-    matched = for %{"node" => node} <- step.requests, uniq: true, do: node
+    recorded = Enum.group_by(step.requests, & &1["node"])
 
     for {%{"type" => "request"} = request, node} <- Enum.with_index(ir_step["body"]),
-        node not in matched,
-        do:
-          "expects #{describe_request(request)} but recorded no such request, so it was not measured"
+        problem <- [request_problem(describe_request(request), Map.get(recorded, node, []))],
+        problem != nil,
+        do: problem
+  end
+
+  defp request_problem(what, []),
+    do: "expects #{what} but recorded no such request, so it was not measured"
+
+  defp request_problem(what, requests) do
+    case Enum.find(requests, &(not (is_integer(&1["status"]) and &1["status"] < 400))) do
+      nil ->
+        nil
+
+      %{"status" => status} when is_integer(status) ->
+        "expects #{what} but it was answered #{status}"
+
+      _unanswered ->
+        "expects #{what} but no answer to it was recorded, so it was not measured"
+    end
   end
 
   defp describe_request(%{"protocol" => "graphql"} = request),

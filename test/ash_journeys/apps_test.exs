@@ -899,6 +899,7 @@ defmodule AshJourneys.AppsTest do
               "method" => "POST",
               "route" => "/graphql",
               "source" => "page",
+              "status" => 200,
               "node" => 4
             }
           ]
@@ -929,6 +930,41 @@ defmodule AshJourneys.AppsTest do
 
       assert [problem] = AshJourneys.Approval.step_problems(timed_out, seen, :none)
       assert problem =~ "it ended timeout (stalled at queued)"
+    end
+
+    test "approval reads each expected request's answer: none seen, or 400 or more, never measures it" do
+      ir = Info.ir(AppJourneys, :edit_in_the_second_app)
+      [_find, edit, _listed, _seen] = ir["steps"]
+      step = %Step{name: "edit", actor: "admin", status: :passed, cursor: %{from: 0, to: 1}}
+
+      request = %{
+        "app" => "second",
+        "method" => "POST",
+        "route" => "/graphql",
+        "source" => "page",
+        "node" => 4
+      }
+
+      # The runner says the step passed; the manifest records what the browser saw.
+      unanswered = %{step | requests: [request]}
+      assert [problem] = AshJourneys.Approval.step_problems(unanswered, edit, :none)
+      assert problem =~ "expects GraphQL mutation UpdateItem but no answer to it was recorded"
+
+      refused = %{step | requests: [Map.put(request, "status", 500)]}
+      assert [problem] = AshJourneys.Approval.step_problems(refused, edit, :none)
+      assert problem =~ "expects GraphQL mutation UpdateItem but it was answered 500"
+
+      # An answered request at the node does not outweigh a refused one there.
+      retried = %{
+        step
+        | requests: [Map.put(request, "status", 502), Map.put(request, "status", 200)]
+      }
+
+      assert [problem] = AshJourneys.Approval.step_problems(retried, edit, :none)
+      assert problem =~ "it was answered 502"
+
+      answered = %{step | requests: [Map.put(request, "status", 204)]}
+      assert AshJourneys.Approval.step_problems(answered, edit, :none) == []
     end
   end
 
