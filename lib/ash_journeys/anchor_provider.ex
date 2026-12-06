@@ -102,14 +102,21 @@ defmodule AshJourneys.AnchorProvider do
   @typedoc """
   How a runner finds an anchor on a page: by test id, or by ARIA role and the
   accessible name it has in a locale. A row anchor adds `key_attribute`, the
-  attribute each row holds its record's key in.
+  attribute each row holds its record's key in. A scoped anchor adds `scope`, the
+  test ids of the elements it is inside, outermost first: the runner looks for
+  each inside the one before, and for the anchor inside the last.
   """
   @type locator ::
-          %{required(:testid) => String.t(), optional(:key_attribute) => String.t()}
+          %{
+            required(:testid) => String.t(),
+            optional(:key_attribute) => String.t(),
+            optional(:scope) => [String.t(), ...]
+          }
           | %{
               required(:role) => String.t(),
               required(:name) => String.t(),
-              optional(:key_attribute) => String.t()
+              optional(:key_attribute) => String.t(),
+              optional(:scope) => [String.t(), ...]
             }
 
   @doc """

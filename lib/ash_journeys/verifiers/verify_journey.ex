@@ -23,8 +23,8 @@ defmodule AshJourneys.Verifiers.VerifyJourney do
       trace, and `task` and `subject` are given together;
     * every step's `in:` names an app of the module;
     * every anchor a `click`, `fill`, `select`, `expect text:` or `expect row:`
-      names is an anchor id, never a CSS selector, whether or not the journey is
-      pending;
+      names is an anchor id or a scoped name (`scope/id`), never a CSS selector,
+      whether or not the journey is pending;
     * an `await` waits on a bound record, and the module names a probe
       (`AshJourneys.Probe`) that answers its kind;
     * an `expect row:` names the binding whose row it expects (`on:`) and the texts
@@ -60,7 +60,9 @@ defmodule AshJourneys.Verifiers.VerifyJourney do
 
   @placeholder ~r/%\{(\w+)\}/
   @css_length ~r/\A\d+(\.\d+)?(px|rem|em|ch)\z/
-  @anchor_id ~r/\A[A-Za-z0-9_][A-Za-z0-9_.:-]*\z/
+  # An anchor id, or a scoped name: the test ids of its scope, then its id, joined
+  # with `/` (`AshJourneys.Anchors.Dom`).
+  @anchor_id ~r/\A(?:[A-Za-z0-9_][A-Za-z0-9_.:-]*\/)*[A-Za-z0-9_][A-Za-z0-9_.:-]*\z/
   @graphql_name ~r/\A[_A-Za-z][_0-9A-Za-z]*\z/
 
   @impl true

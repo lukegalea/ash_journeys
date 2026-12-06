@@ -1,0 +1,22 @@
+{
+  "format": 2,
+  "source": {"generator": "hand-written", "app": "a second app whose item page repeats a test id in two sections"},
+  "anchors": [
+    {"id": "nav.items", "role": "link", "names": {"en": "Items"}, "steps": ["click"]}
+  ],
+  "surfaces": {
+    "item": {
+      "anchors": [
+        {"id": "item.title", "testid": "item-title", "steps": ["fill", "text"]},
+        {"id": "clear-all", "testid": "clear-all", "steps": ["click"], "scope": "item-notes"},
+        {"id": "clear-all", "testid": "clear-all", "steps": ["click"], "scope": ["item-page", "item-tags"]},
+        {"id": "section.save", "role": "button", "names": {"en": "Save"}, "steps": ["click"], "scope": "item-notes"}
+      ]
+    },
+    "items": {
+      "anchors": [
+        {"id": "items.row", "testid": "item-row", "steps": ["row"], "key_attribute": "data-key"}
+      ]
+    }
+  }
+}

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- DOM anchor manifests have a format 2, whose anchors may carry a `scope`: the test id of the element
+  an anchor is inside, or a chain of them. Anchors with different scopes may share an id; a journey
+  names one as `"scope/id"`, and a shared id named alone is a compile error listing the names. The
+  locator `AshJourneys.Anchors.Dom` returns carries the scope. Format 1 manifests are still read, and
+  no journey's IR or hash changes.
 - A journey module can walk more than one app: `use AshJourneys.Journeys, apps: [...], default_app: ...`,
   and `step …, in: :app`. The IR records a step's app only when it is not the default app, so every
   journey on one app keeps its IR and hash.
