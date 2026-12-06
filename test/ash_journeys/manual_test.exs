@@ -361,13 +361,13 @@ defmodule AshJourneys.ManualTest do
     ]
 
     for path <- Path.wildcard("lib/**/*.ex"), path not in adapter do
-      refute File.read!(path) =~ ~r/AshPaper\.(?!Render\))/,
+      refute File.read!(path) =~ ~r/AshPaper\.(?!(Render|Raster)\))/,
              "#{path} names an ash_paper module outside the adapter"
     end
 
     for path <- adapter do
-      assert File.read!(path) =~ ~r/\Aif Code\.ensure_loaded\?\(AshPaper\.\w+\) do\n/,
-             "#{path} does not compile only when ash_paper is loaded"
+      assert File.read!(path) =~ ~r/\Aif Code\.ensure_loaded\?\(AshPaper\.Raster\) do\n/,
+             "#{path} does not compile only when an ash_paper with figures is loaded"
     end
   end
 end

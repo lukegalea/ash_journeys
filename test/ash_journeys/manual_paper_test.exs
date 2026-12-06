@@ -67,6 +67,20 @@ defmodule AshJourneys.ManualPaperTest do
 
   defp bound, do: Keyword.take(Paper.limits(), [:max_figure_pixels])
 
+  # The manual rendered under its own layout with `from` replaced by `to`: a layout that prints
+  # the same payload otherwise than the manual's does.
+  defp edited(payload, content, opts, from, to) do
+    %{key: key, version: version, source: source} = AshPaper.Layout.of(Paper.Layout)
+    assert String.contains?(source, from)
+    layout = AshPaper.Layout.compile!(key, version, String.replace(source, from, to))
+    figures = [figures: Paper.figures(content)]
+
+    {:ok, rendered} =
+      Render.render(layout, opts[:theme], payload, [], figures ++ Paper.limits())
+
+    rendered
+  end
+
   defp cell(payload, journey, row, column) do
     section = Enum.at(payload.sections, journey)
     Enum.at(section["tables"]["steps"], row)[column]
@@ -365,6 +379,60 @@ defmodule AshJourneys.ManualPaperTest do
              ]
     end
 
+    test "a layout without the contents list is refused, naming the missing contents",
+         %{declared: declared, manual: manual, opts: opts} = context do
+      {payload, _rendered, content} = built(context, "en")
+      rendered = edited(payload, content, opts, "#paper-outline()", "")
+
+      assert {:error, problems} =
+               Paper.gate(rendered, payload, opts[:theme], declared, manual, opts)
+
+      assert problems == [
+               "manual administrators (en): revoke_a_leavers_access: the contents list has no entry for it",
+               "manual administrators (en): create_and_rename_a_team: the contents list has no entry for it"
+             ]
+    end
+
+    test "steps printed in another order fail read-back, so the gate refuses the manual",
+         %{declared: declared, manual: manual, opts: opts} = context do
+      {payload, _rendered, content} = built(context, "en")
+
+      rendered =
+        edited(
+          payload,
+          content,
+          opts,
+          ".enumerate().map(((i, row)) =>",
+          ".enumerate().rev().map(((i, row)) =>"
+        )
+
+      assert {:error, ["manual administrators (en): read-back is failed, not passed" | problems]} =
+               Paper.gate(rendered, payload, opts[:theme], declared, manual, opts)
+
+      assert "  {:mismatch, :order, \"journeys/0/steps/1\"}" in problems
+    end
+
+    test "a step's figure printed again under another step fails read-back, so the gate refuses it",
+         %{declared: declared, manual: manual, opts: opts} = context do
+      {payload, _rendered, content} = built(context, "en")
+      [first | _] = hd(payload.sections)["figures"]
+
+      rendered =
+        edited(
+          payload,
+          content,
+          opts,
+          "for f in shown { paper-section-figure(s, f.key) }",
+          "for f in shown { paper-section-figure(s, f.key) }\n" <>
+            "          if i == 2 { paper-section-figure(s, figures.first().key) }"
+        )
+
+      assert {:error, ["manual administrators (en): read-back is failed, not passed" | problems]} =
+               Paper.gate(rendered, payload, opts[:theme], declared, manual, opts)
+
+      assert "  {:mismatch, :figure, \"journeys/0/#{first["key"]}\"}" in problems
+    end
+
     test "an approved figure swapped on disk is refused as altered before anything renders", %{
       root: root,
       declared: declared,
@@ -650,6 +718,20 @@ defmodule AshJourneys.ManualPaperTest do
       assert Paper.check(root, declared, manuals, opts) ==
                {:error,
                 ["priv/journeys/manuals.lock.json is not as mix ash_journeys.manual writes it"]}
+    end
+
+    test "check refuses a top-level key in the lock that the task does not write", %{
+      root: root,
+      declared: declared,
+      manuals: manuals,
+      opts: opts
+    } do
+      {:ok, lock} = ManualLock.read(root)
+      File.write!(ManualLock.path(root), ManualLock.encode(Map.put(lock, "approved_by", "me")))
+
+      assert Paper.check(root, declared, manuals, opts) ==
+               {:error,
+                ["priv/journeys/manuals.lock.json has a key the task does not write: approved_by"]}
     end
 
     test "check names a manual nothing makes any more, and a stray PDF", %{

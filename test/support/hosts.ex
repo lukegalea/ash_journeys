@@ -13,6 +13,7 @@ defmodule AshJourneys.Test.Surfaces do
     do: %{ui: Application.get_env(:ash_journeys, :teams_ui, AshJourneys.Test.Team)}
 
   def surface(:accounts), do: %{ui: AshJourneys.Test.Account}
+  def surface(:assets), do: %{ui: AshJourneys.Test.Asset}
   def surface(:home), do: %{ui: nil}
   def surface(:sign_in), do: %{ui: nil}
   def surface(_id), do: nil
@@ -35,4 +36,20 @@ defmodule AshJourneys.Test.World do
 
   @impl true
   def pin_timestamps(_bindings, _clock, _pins), do: :ok
+end
+
+defmodule AshJourneys.Test.SupplyingWorld do
+  @moduledoc false
+  # A world that says which records it can seed: users and assets, but no
+  # archived records yet.
+  @behaviour AshJourneys.World
+
+  @impl true
+  def seed(_world, _opts), do: {:ok, %{}}
+
+  @impl true
+  def pin_timestamps(_bindings, _clock, _pins), do: :ok
+
+  @impl true
+  def supplies?({kind, _key}), do: kind in [:user, :asset]
 end

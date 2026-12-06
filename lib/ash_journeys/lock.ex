@@ -55,7 +55,7 @@ defmodule AshJourneys.Lock do
   lock hashed, and its text still resolves as the run recorded it.
   """
 
-  alias AshJourneys.{Info, Ir, Json}
+  alias AshJourneys.{Info, Ir, Json, Pending, Purpose}
 
   @format 2
   @formats [1, 2]
@@ -162,8 +162,13 @@ defmodule AshJourneys.Lock do
   The gate's verdict per declared journey and locale (`check/4`). `stale`,
   `altered` and `drifted` fail the gate, each with its reasons; `unapproved` (no
   approved run yet), `unrecorded` (an approved run whose CI job the lock does not
-  record, so it proves nothing) and `orphaned` (a lock entry no journey declares
-  any more) are reported and pass.
+  record, so it proves nothing) and `orphaned` (a lock entry no documentation
+  journey declares any more) are reported and pass. `not_docs` holds each declared
+  journey whose purposes do not include `:docs` (`AshJourneys.Purpose`), with the
+  reason it is never approved: reported, and passes. `pending` holds each pending
+  documentation journey (`AshJourneys.Pending`), with its reason: reported, and
+  passes. A pending journey is not checked, and the lock entries it had before it
+  became pending are neither checked nor orphaned.
   """
   @type status :: %{
           current: [{String.t(), String.t()}],
@@ -172,11 +177,14 @@ defmodule AshJourneys.Lock do
           drifted: [{String.t(), String.t(), [String.t()]}],
           unapproved: [{String.t(), String.t()}],
           unrecorded: [{String.t(), String.t(), [String.t()]}],
-          orphaned: [{String.t(), String.t()}]
+          orphaned: [{String.t(), String.t()}],
+          not_docs: [{String.t(), [String.t()]}],
+          pending: [{String.t(), [String.t()]}]
         }
 
   @typedoc "Why `verify/6` refused an approved run."
-  @type refusal :: :unapproved | :unrecorded | :stale | :altered | :drifted
+  @type refusal ::
+          :unapproved | :unrecorded | :stale | :altered | :drifted | :not_docs | :pending
 
   @doc """
   Compares the declared journeys with the approved runs the lock names, under the
@@ -185,8 +193,14 @@ defmodule AshJourneys.Lock do
   """
   @spec check(Path.t(), t(), declared(), keyword()) :: status()
   def check(root, %__MODULE__{journeys: locked} = lock, declared, opts \\ []) do
+    {documented, not_docs} =
+      declared |> Enum.sort() |> Enum.split_with(fn {_id, %{ir: ir}} -> Purpose.docs?(ir) end)
+
+    {pending, documented} =
+      Enum.split_with(documented, fn {_id, %{ir: ir}} -> Pending.pending?(ir) end)
+
     statuses =
-      for {id, %{ir: ir} = journey} <- Enum.sort(declared), locale <- ir["locales"] do
+      for {id, %{ir: ir} = journey} <- documented, locale <- ir["locales"] do
         case verify(root, lock, id, journey, locale, opts) do
           {:ok, _entry, _manifest} -> {:current, {id, locale}}
           {:error, :unapproved, _reasons} -> {:unapproved, {id, locale}}
@@ -197,7 +211,8 @@ defmodule AshJourneys.Lock do
     orphaned =
       for {id, locales} <- Enum.sort(locked),
           {locale, _entry} <- Enum.sort(locales),
-          not (Map.has_key?(declared, id) and locale in declared[id].ir["locales"]),
+          not documented?(declared[id], locale),
+          not pending?(declared[id]),
           do: {id, locale}
 
     Map.merge(
@@ -208,11 +223,19 @@ defmodule AshJourneys.Lock do
         drifted: [],
         unapproved: [],
         unrecorded: [],
-        orphaned: orphaned
+        orphaned: orphaned,
+        not_docs: for({id, %{ir: ir}} <- not_docs, do: {id, [Purpose.refusal(ir)]}),
+        pending: for({id, %{ir: ir}} <- pending, do: {id, [Pending.refusal(ir)]})
       },
       Enum.group_by(statuses, &elem(&1, 0), &elem(&1, 1))
     )
   end
+
+  defp documented?(nil, _locale), do: false
+  defp documented?(%{ir: ir}, locale), do: Purpose.docs?(ir) and locale in ir["locales"]
+
+  defp pending?(nil), do: false
+  defp pending?(%{ir: ir}), do: Pending.pending?(ir)
 
   @doc """
   Whether the approved run the lock names for journey `id` (`journey`, its
@@ -223,6 +246,11 @@ defmodule AshJourneys.Lock do
   The approved run is the manifest in `approved_dir/3`, not the lock entry: the
   entry only says which file it is. A run is refused as
 
+    * `:not_docs` when the journey's purposes do not include `:docs`
+      (`AshJourneys.Purpose`): such a journey is never approved or published,
+      whatever the lock says;
+    * `:pending` when the journey is pending (`AshJourneys.Pending`): it is never
+      run, approved or published until `pending` is removed, whatever the lock says;
     * `:unapproved` when the lock names none;
     * `:stale` when the declaration's hash is not the one approved, or the run is
       from another browser build than the one the lock pins (after the pin moves,
@@ -247,7 +275,8 @@ defmodule AshJourneys.Lock do
   def verify(root, %__MODULE__{} = lock, id, %{hash: hash} = journey, locale, opts \\ []) do
     dir = approved_dir(root, locale, id)
 
-    with {:ok, entry} <- entry(lock, id, locale),
+    with :ok <- documentation(journey),
+         {:ok, entry} <- entry(lock, id, locale),
          :ok <- current(entry, hash, lock),
          :ok <- ci(entry),
          {:ok, manifest} <- approved_manifest(dir, entry),
@@ -255,6 +284,14 @@ defmodule AshJourneys.Lock do
          :ok <- still_approvable(manifest, dir, id, journey, lock),
          :ok <- texts(manifest, journey, opts) do
       {:ok, entry, manifest}
+    end
+  end
+
+  defp documentation(%{ir: ir}) do
+    case {Purpose.refusal(ir), Pending.refusal(ir)} do
+      {nil, nil} -> :ok
+      {nil, reason} -> {:error, :pending, [reason]}
+      {reason, _pending} -> {:error, :not_docs, [reason]}
     end
   end
 

@@ -103,6 +103,31 @@ step :rename, as: :admin do
 end
 ```
 
+A step can also act through one of the surface's anchors (`AshA2ui.Manifest`'s
+`anchors`): pick a tab or a card, sort a column, turn a page, reveal the rest of a
+cell's values, open a row through its primary action, and go back in the
+browser's history to the list as it was left:
+
+```elixir
+step :browse, as: :admin do
+  open :assets
+  tab "assets.tab.archived"                # a preset the page draws as a tab
+  select_card "assets.card.open"           # a card that sets the query's filters
+  sort "assets.sort.name", :desc
+  page "assets.page", :next
+  reveal "assets.reveal.site", on: :lamp   # "+N more" in the bound record's row
+  primary_action "assets.primary_action", on: :lamp
+  back to: :assets, anchor: "assets.history"
+  say "Find the asset, open it, and go back to the list."
+end
+```
+
+Each compiles only against an anchor of its kind on the surface the persona is on
+(for `back`, on the surface it goes back to); an unknown anchor, or one of another
+kind, is an error naming both. `AshJourneys.Dsl.anchored_kinds/0` maps each step
+kind to the anchor kind it needs. The start-of-run check confirms the catalog the
+run renders draws each one (the basic catalog draws no sort, page or reveal).
+
 A step can also say where a business process stands. With `processes:` naming
 the host's `AshJourneys.ProcessRegistry` (process key to BPMN XML), `expect task:`
 names a user task and whether the process instance whose subject is a bound record
@@ -123,8 +148,8 @@ The verifiers check, when the module compiles:
   step's persona is on (ash_a2ui is an optional dependency). The manifest must be
   version 3; any other version is refused with an error naming the surface and the
   version it has;
-- every form, field, wizard step, table, section and primary action a step uses or
-  names against that manifest, and every `fill` value cast against the input of
+- every form, field, wizard step, table, section, primary action and anchor a
+  step uses or names against that manifest, and every `fill` value cast against the input of
   the form's Ash action, naming the input and its type when it does not cast;
 - every traced Ash action against the resource the row action or submitted form
   runs on;
@@ -157,6 +182,203 @@ a record whose state is unknown fails the check too.
 the SHA-256 of its RFC 8785 canonical JSON. The same declaration gives the same
 hash however it is spelled; any change gives a different one.
 
+## Purposes
+
+A journey says what it is for with `purpose`, one or more of:
+
+| Purpose | What it means |
+|---|---|
+| `:docs` | It documents the application: it needs a `kind` and narration on every step, its runs are approved into the lock, and it is published (guides, tours, help articles, manuals, exported pages). |
+| `:acceptance` | Its runs are evidence that the application meets its acceptance criteria. Another package reads the purpose from the IR. |
+| `:regression` | It runs to catch breakage. |
+
+```elixir
+journey :check_a_removal do
+  version 1
+  purpose [:acceptance, :regression]   # no kind, no narration needed
+  title "Check a removal"
+  goal "They are gone."
+  outcome "They no longer appear."
+  locales [:en]
+  ...
+end
+```
+
+The default is `[:docs]`, so a journey that declares no purpose is a documentation
+journey, as every journey was before purposes existed. The default is left out of
+the IR, so its IR, and its hash, are byte for byte what they were. Any other set is
+in the IR as `"purpose"`, strings in the order docs, acceptance, regression
+(`AshJourneys.Purpose`); a kind is in the IR only when the journey names one. An
+unknown purpose, an empty list and a purpose given twice are compile errors that
+say which.
+
+A journey whose purposes do not include `:docs` is never approved or published:
+
+- `mix ash_journeys.approve` refuses its run, with the reason;
+- `AshJourneys.Lock.verify/6` refuses it as `:not_docs`, whatever the lock says, so
+  the guide (`Index.status/5`, `Index.guide/5`), tours and help articles refuse it
+  too;
+- `mix ash_journeys.lock` reports it once as `not docs` and passes; a lock entry
+  left for it is `orphaned`;
+- `mix ash_journeys.export` gives it no page, and names it with the reason;
+- a manual that holds it does not compile, and `Manual.content/5` refuses it;
+- the guide resource's `:read` and `:for_surface`, and `Index.for_surface/2`, leave it
+  out, and `:get` of it fails with the reason.
+
+A journey for every purpose (`[:docs, :acceptance, :regression]`) is published
+exactly as a documentation journey is.
+
+## Pending journeys
+
+A story may need more journeys than the application can run today: some name a
+screen anchor, a table or a world record that does not exist yet. Declare such a
+journey `pending`, with the reason, instead of commenting its steps out:
+
+```elixir
+journey :restore_an_archived_record do
+  version 1
+  kind :how_to
+  pending "needs archived records in the demo world"
+  ...
+end
+```
+
+A pending journey is compiled and verified. A reference the host does not declare
+yet is one of its **blockers** instead of an error:
+
+- a surface id that is not in the host's `AshJourneys.SurfaceRegistry`;
+- a row action, table, form, section, field (of a form or a section), wizard step,
+  table primary action or anchor id that is not in the `AshA2ui.Manifest` its
+  surface declares;
+- a record the world binds that the world says it cannot supply. A world says so
+  with the optional `c:AshJourneys.World.supplies?/1`; for a journey that is not
+  pending, a binding it refuses is a compile error at the `world`.
+
+Everything else fails exactly as it does for any journey: an unknown step kind, a
+misspelt persona or binding, a malformed option, a blank reason, missing narration
+on a documentation journey, an anchor of another kind than the step needs, a `fill`
+value that does not cast, a trace naming an action the resource does not have, a
+process task. Read the blockers as plain data:
+
+```elixir
+AshJourneys.Info.blockers(MyApp.Journeys, :restore_an_archived_record)
+#=> [%{kind: :anchor, id: "records.tab.archived", surface: :records,
+#      step: :find_it, message: ~s(tab "records.tab.archived": surface :records has no …)}]
+```
+
+Once nothing blocks it, a pending journey fails verification (and so
+`mix compile --warnings-as-errors`) with ``journey :restore_an_archived_record is
+ready to run: remove `pending` ``, so nothing stays pending by oversight. Every
+blocker is known when the module compiles, so this needs no browser.
+
+A pending journey is never run, approved or published (`AshJourneys.Pending`):
+
+- a runner skips it, saying why and naming its blockers;
+- `mix ash_journeys.approve` refuses its run, and
+  `AshJourneys.Approval.steps_problems/4` (an operated run's judgement) gives only
+  the refusal;
+- `AshJourneys.Lock.verify/6` refuses it as `:pending`; `mix ash_journeys.lock`
+  reports it once as `pending` and passes, and its old lock entries are neither
+  checked nor orphaned;
+- the export, the guide reads, `Index.for_surface/2`, tours and help articles leave
+  it out or refuse it with the reason, and a manual that holds it does not compile.
+
+Its reason is in the IR as `"pending"`, and so in its hash; a journey that is not
+pending has no `"pending"`, so its hash is what it was before `pending` existed. No
+evidence ever names a pending hash, and removing `pending` gives the hash a run
+must then prove.
+
+## More than one app
+
+A journey can walk more than one application in one browser context: an A2UI
+app and a second app whose pages are plain DOM, say. `apps:` names each app,
+the registry of its surfaces and its anchor provider (`AshJourneys.AnchorProvider`),
+and a step says which app it walks with `in:`:
+
+```elixir
+use AshJourneys.Journeys,
+  apps: [
+    main: [surfaces: MyApp.Journeys.Surfaces],
+    second: [
+      surfaces: MyApp.Journeys.SecondSurfaces,
+      anchors: {AshJourneys.Anchors.Dom,
+                manifest: "priv/journeys/second_anchors.json",
+                translate: {MyApp.Journeys.SecondNames, :name}}
+    ]
+  ],
+  default_app: :main,
+  personas: MyApp.Journeys.Personas,
+  world: MyApp.Journeys.World,
+  probe: MyApp.Journeys.Probe
+
+journey :an_edit_in_the_second_app_is_seen_in_the_main_one do
+  version 1
+  purpose [:acceptance]
+  ...
+  persona :admin, :tenant_admin
+  world bind: [item: {:item, :lamp}]
+
+  step :edit, as: :admin, in: :second do
+    open :item, item: :item
+    fill "item.title", with: "Renewed"
+    select "item.status", option: "done"
+    click "item.save"
+    expect request: {:graphql, "UpdateItem", :mutation},
+           text: {"item.title", "Renewed"}
+  end
+
+  step :seen, as: :admin do
+    await visible: {:item, :item}, within: 5_000
+    open :items
+    expect lands_on: :items
+  end
+end
+```
+
+- **Apps.** An app's `anchors` defaults to `AshJourneys.Anchors.A2ui`, which holds
+  every check journeys made before apps existed. `surfaces: registry` is one app
+  with that provider. A step walks the default app unless it says `in:`; the IR
+  records `"app"` only for a step on another app, so every journey on one app
+  keeps its hash.
+- **Step kinds per app.** Each provider lists the step kinds its app supports. A
+  `click` on an A2UI app, or a `row_action` on a DOM app, fails compilation,
+  naming the app and the kinds it has.
+- **DOM anchors are ids, never selectors.** `AshJourneys.Anchors.Dom` reads a JSON
+  manifest when the module compiles (an external resource, so editing it
+  recompiles the module). Its schema is `priv/schemas/dom-anchors.schema.json`. An
+  anchor is a `data-testid`, or an ARIA role and a translation key whose
+  accessible name the provider resolves per locale (`translate:` or `gettext:`,
+  else the manifest's `names`), so a French run walks the same journey. `click`,
+  `fill … with:`, `select … option:`, `expect text:` and `expect row:` name
+  anchors; a CSS selector is a compile error, even in a pending journey, and an
+  anchor the manifest does not declare is one of a pending journey's blockers.
+- **Scoped anchors.** A page may repeat a test id, such as a Clear all button in
+  two sections. Format 2 of the manifest gives an anchor a `scope`: the test id of
+  the element it is inside, or a list of them, outermost first. Anchors with
+  different scopes may share an id, and a journey names one by scope and id:
+  `click "items-filters/clear-all"`. A shared id named alone fails compilation,
+  listing the names that tell its anchors apart; it never means the first one.
+  The provider's locator carries the scope, so a runner looks for the anchor only
+  inside it. A format 1 manifest is still read.
+- **`await`** is a bounded wait for a cause, not for the screen: the host's
+  `AshJourneys.Probe` says whether the bound record is visible to the step's app
+  yet, and `AshJourneys.Probe.await/7` asks it until it is, or `within`
+  milliseconds pass. The wait is recorded as a measurement. A timeout errors the
+  step, naming where the record stalled; it is never a pass.
+- **`expect request:`** names a request the step must have made: a GraphQL
+  operation by name and type, or an HTTP method and route with ids as `:id`. A
+  runner records the requests each step made to an app's API (method, route or
+  operation, status, timing) in the step's `requests`, and approval asks that
+  every expected one was recorded.
+- **Sign-in per app.** A persona has one browser context across every app. A
+  runner calls the optional `c:AshJourneys.Persona.sign_in/3` once per app the
+  persona's steps walk; the accounts it signs in to are provisioned with the
+  seeded world, once, not per run.
+
+Projections that read A2UI manifests (the start-of-run check, tours, the in-app
+help index) read only the steps on apps drawn with A2UI, and a pending journey
+on any app is never run, approved or published.
+
 ## Runs, approval and the lock
 
 A runner (`ash_browser_tests`) walks a journey and writes a candidate for each
@@ -174,7 +396,10 @@ state and highlight box. Where the step declares them, it also records the recor
 each `submit … as:` bound (`bound`), each process task it found (`tasks`), and each
 section and field it checked the page shows (`shown`). Approval refuses a step that
 declares one of these and did not record it, so a runner that skips a check cannot
-pass the step.
+pass the step. A runner that checks tours (`AshJourneys.Tour`) inside the run also
+records, for each step, whether that step's part of the tour was played on the page
+and pointed at the element the step acted on (`tour_checked`). A run that does not
+check tours writes no such key.
 
 Name the modules that declare journeys:
 
@@ -248,6 +473,84 @@ the lock and the manifests record is exact. When an approved run already proves 
 same declaration on the same build, with every figure unchanged in that sense,
 `approve` keeps it as it is, so re-shooting an unchanged journey changes no committed
 file.
+
+## Evidence capture and kept runs
+
+A runner may also capture evidence of each step, for an acceptance check that
+reads runs after the fact. Every key it adds is optional, written only by a run
+that captures, and absent from every manifest written before, so an approved
+manifest reads, and hashes, exactly as it did.
+
+A capturing run records `capture` (what it captured), `tree` (the full commit
+SHA, the git tree SHA and whether the checkout was clean) and, when the host names
+one, `stack`. Each step it ran records `snapshot` (the page's path, the
+accessibility snapshot of the step's surface region, and the A2UI data model the
+renderer held for it), `interactions` (each one attempted, by its index in the
+step's IR `body`, with its target under the IR's own key and the record it acted
+on), `expectations` (each `expect`, `shows` and `task` node: passed, failed or not
+run) and `audit` (the audit rows the host proved each action by). Each figure
+records `a11y`, the accessibility snapshot of its frame.
+
+Every captured value is an `AshJourneys.Manifest.Measurement`: measured, or
+unmeasured with a reason. Absent, unmeasured and empty are never confused:
+`Measurement.presence/1` tells them apart. A measured value is redacted of
+token-shaped values before it is written, and is at most `Measurement.max_bytes/0`
+bytes; a larger one is unmeasured (`too_large`), never cut. A manifest with a
+measured value over the bound, or with a token-shaped value left in one, does not
+read. An `:operated` run captures nothing.
+
+`AshJourneys.RunEvidence.classify/1` says whether a run is evidence and why not:
+only a first attempt (no retry, no step with more than one attempt) from a known,
+clean tree that captured is. A step that passed on a later attempt is `:flaky`,
+with its attempt, and is never in `evidence_steps/1`. A host keeps every run,
+evidence or not, in an `AshJourneys.RunStore`: one record per run id, journey,
+locale and attempt, a second refused, the manifest and figures stored as
+immutable versions and read back by digest. Approval for documentation is not
+changed by any of this.
+
+## Operated runs
+
+An `:operated` run walks a journey against a deployment we operate, as it runs,
+instead of a seeded world. The deployment, not the runner, decides whether it
+counts: a runner against a live deployment cannot read that deployment's spans, and
+nothing it reports changes a verdict.
+
+The runner records the manifest and no figures (`AshJourneys.Manifest` refuses an
+`:operated` manifest with figures). The correlation ids and span ids it records are
+diagnosis. Its `started_at` and `finished_at` are informational on any run.
+
+The host proves the run from what the deployment recorded itself, and then judges
+it with `AshJourneys.Approval.steps_problems/4`:
+
+```elixir
+manifest = %{manifest | started_at: began_at, finished_at: finished_at}
+
+Approval.steps_problems(manifest, ir, :none,
+  proof: [{"find_the_person", "corr-a"}, {"deactivate", "corr-b"}]
+)
+```
+
+What the host must prove, and what the check refuses without it:
+
+- the run's clock: `started_at` and `finished_at` from the deployment's own clock,
+  with the run finishing after it starts;
+- each step that expects a trace: a proof entry `{step, correlation_id}` naming the
+  correlation id the deployment found for it, for example from the audit rows the
+  step's persona wrote in the run's tenant between start and finish, for the action
+  and record the step names. A traced step with no proof entry is not measured;
+- the proof names only steps the run recorded, each once, in the order the run
+  recorded them, and no two steps share a correlation id.
+
+Every other step check holds as for any run: each declared step recorded in order,
+as its persona, and passed on its first attempt. No step is asked for a cursor
+window, which is over the run's own spans: a runner against a deployment reads
+none. A step that expects a process task (`expect task:`) is measured by the
+`tasks` the manifest records, and a runner against a deployment records none, so
+the host records what the deployment found before it judges the run. A proof is
+taken only for an `:operated` run, and an `:operated` run is judged only with one:
+without `proof:`, each step that expects a trace is unmeasured. An `:operated`
+manifest without `started_at` and `finished_at` does not read. Finding the audit rows, and deciding what a
+passing operated run is evidence of, are the host's.
 
 ## Documentation pages and translation
 
@@ -339,6 +642,15 @@ and name the theme the manuals render with, a call that returns an
 {:ash_paper, github: "lukegalea/ash_paper", ref: "<the ref ash_journeys pins>"}
 ```
 
+Mix holds a project to that ref even though the dependency is optional: a project
+that declares ash_paper at any other ref, or without one, gets "Dependencies have
+diverged" from `mix deps.get`, including a project that has ash_journeys only in
+`:test`. So a bump of ash_journeys that moves its ash_paper ref moves the
+project's ref with it. A project that must keep another ash_paper declares it with
+`override: true` instead. The rendering modules compile only with an ash_paper
+that has figures (`AshPaper.Raster`); with an older one they are skipped, the rest
+of ash_journeys compiles, and the task says it needs a newer ash_paper.
+
 ```elixir
 config :ash_journeys, manual_theme: {MyApp.Paper, :theme, ["plain"]}
 ```
@@ -358,9 +670,11 @@ neutral), at the text width, never re-cropped or resized, with the step's first
 `say` as its alt text. Before anything is written, each PDF must pass two checks:
 
 1. ash_paper reads it back against the payload it rendered, and every block must
-   pass, never `:failed` or `:unmeasured`. Each figure is checked by its pixels:
-   exactly one image is printed between its marks, and its decoded pixels hash to
-   the published figure's (`AshPaper.Raster.hash/1`);
+   pass, never `:failed` or `:unmeasured`. The steps must print in order, each cell
+   whole: a word no line can break that runs past its column or off the page fails.
+   Each figure is checked by its pixels: it is printed once, exactly one image is
+   printed between its marks, and its decoded pixels hash to the published
+   figure's (`AshPaper.Raster.hash/1`); an image that is no figure's fails;
 2. each step cell, heading and goal, as the read-back reads it, must equal what the
    declaration resolves to now (`AshJourneys.L10n.texts/3`, the persona label and
    the notes' words, translated afresh), and each step's figures, and no others,
@@ -416,6 +730,35 @@ config :ash_paper,
 
 The same rule holds: a journey that is not proven in a locale says nothing there,
 and a proof names the commit its approved run recorded, not the current one.
+
+`AshJourneys.Tour.for_surface(root, lock, journey, surface, locale)` is a journey's
+tour of one surface, as plain data for a host to play on the page the reader has
+open: the steps the main persona (the first one declared) takes on that surface, in
+order, each with a title and body from the approved run's texts and the anchor of
+the element it acts on, and the step where the journey continues. An anchor is the
+selector the surface's A2UI manifest names for that element, with the manifest
+locator's shadow flag, and, for a control on a row, the row frame to find it in (any
+row the reader can see, not the world's named one). A journey that is not proven
+gives no tour, with `AshJourneys.Lock.verify/6`'s refusal and reasons; so does a
+surface the main persona takes no step on (`:no_steps`), and a step whose target
+has no anchor refuses the whole tour (`:unanchored`), naming the step and the
+surface. Nothing in it is a player's type.
+
+`AshJourneys.A2ui.HelpArticle.node(root, lock, journey, locale, opts)` is a guide as
+the admin catalog's `helpArticle` component (ash_a2ui's admin catalog, 3.21): a
+plain JSON-ready map, built from `guide/5`, that compiles with ash_a2ui present and
+names none of its functions. A step's paragraphs are its `say`s, with the `ui/1`
+labels as `strong` runs; its notes carry the word for their kind in the reader's
+language (the manual's `:info`, `:tip` and `:warning` strings); its figures are the
+approved files, at the size approved, addressed by the host's `:figure_url`
+function (called with the file's digest). `:tour_surface` and `:show_me` (the host's
+label and action) set `showMe` only when the journey has a proven tour of that
+surface; a refused tour leaves it out. A journey that is not proven gives no node,
+with `guide/5`'s refusal and reasons, and so does a word the backend cannot
+translate (`:untranslated`), a figure without an address (`:figure_url`) and a
+paragraph that no longer reads as the approved run recorded it (`:drifted`). The
+module compiles only when ash_a2ui is present; `mix compile --no-optional-deps`
+skips it.
 
 `AshJourneys.JourneyGuide` is a resource fragment over the index, for a host that
 serves guides through Ash (and so through its policies and APIs):
@@ -493,5 +836,9 @@ The package is pinned by GitHub ref and is not on Hex:
 ash_a2ui, ash_bpmn and ash_state_machine are optional dependencies: add the ones
 your journeys name surfaces' tables and forms, process tasks or transitions through.
 ash_paper is optional too: add it to render manuals (see [The PDF](#the-pdf)).
+
+Add `:ash_journeys` to `import_deps` in your `.formatter.exs`, so `mix format`
+writes journeys and manuals without parentheses (`journeys [:a, :b]`, not
+`journeys([:a, :b])`). The package exports the rule for both DSLs.
 
 MIT licensed.

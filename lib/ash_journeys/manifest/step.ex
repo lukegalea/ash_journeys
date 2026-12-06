@@ -11,7 +11,9 @@ defmodule AshJourneys.Manifest.Step do
       approval or evidence.
     * `cursor`: the span window the step's assertions read, `%{from: n, to: m}` as
       positions in the run's span stream, `[from, to)`.
-    * `correlation_id` and `span_ids`: the trace the step's actions produced.
+    * `correlation_id` and `span_ids`: the trace the step's actions produced. On an
+      `:operated` run they are diagnosis: its deployment proves the step
+      (`AshJourneys.Approval.steps_problems/4`).
     * `figures`: what the step captured (`AshJourneys.Manifest.Figure`).
     * `error`: the failure, for a step that did not pass.
     * `bound`: the record each `submit … as:` of the step bound, binding name to
@@ -29,6 +31,65 @@ defmodule AshJourneys.Manifest.Step do
       entry only once it has checked the page shows it, so a step that expects
       something shown and records nothing for it was not measured. Recorded only
       when the step expects something shown, for the same reason as `bound`.
+    * `tour_checked`: in a run that checks tours, whether the step's part of
+      its surface's tour (`AshJourneys.Tour`) was played on the page before the
+      step acted, and pointed at the element the step acted on. `true` only
+      when it was checked and held; `false` for a step that had no tour step to
+      check, or whose check failed. `nil`, and not written, in a run that does
+      not check tours, so its manifest reads and writes as it did before the
+      key existed.
+
+    * `awaits`: each `await` of the step as the run measured it
+      (`AshJourneys.Probe.await/7`): `%{"node" => n, "kind", "binding", "app",
+      "within", "status" => "visible" | "timeout" | "error", "waited_ms",
+      "attempts"}`, with `"stalled_at"` (the last stage the probe reported) on a
+      timeout and `"reason"` on an error. Recorded only when the step awaits.
+    * `requests`: each request the step made to an app's declared API origins,
+      as the runner captured it: `%{"app", "method", "route", "source" =>
+      "network" | "page"}`, with `"operation"` and `"operation_type"` for a
+      GraphQL request, `"status"` and `"duration_ms"` when they were seen, and
+      `"node"`, the index in the step's IR `body` of the `expect request` it
+      matched. A route names ids as `:id` and `:uuid`. `"trace_id"` is the W3C
+      trace id the request carried, when the runner traced it, and `"server"`,
+      `%{"trace_id", "span_id"}`, the span the app's backend recorded for it,
+      when the runner read the app's spans and found one. A request with no
+      `"server"` is evidence that the browser sent it, not that the server
+      handled it. Recorded only when the step made such a request.
+
+  A run that captures evidence (the manifest's `capture`) adds, for each step it
+  ran; each is `nil`, and not written, otherwise:
+
+    * `snapshot`: what the page showed once the step's last entry was done,
+      `%{"url" => m, "a11y" => m, "data_model" => m}`, each an
+      `AshJourneys.Manifest.Measurement`: the page's path, the accessibility
+      snapshot of the step's surface region, and the A2UI data model the
+      renderer held for that surface. A value the runner could not take is
+      unmeasured, with its reason; a step that failed still records what the
+      page showed when it stopped.
+    * `interactions`: each interaction the step attempted, in order, as
+      `%{"node" => n, "type" => kind, "surface" => surface, "status" =>
+      "performed" | "failed", ...}`: `node` is its index in the step's IR `body`
+      (`AshJourneys.Ir`), and its target is under the same key as in the IR
+      (`"id"` for a row action, `"form"`, `"table"`, `"anchor"` for a step that
+      acts through a manifest anchor), with `"record"`, the primary key of the
+      record it acted on, when there is one. An interaction through an anchor
+      also records its `"effect"`, `%{"kind" => kind, "path" => path, "before"
+      => before, "after" => after}`: `"state"` (the data-model value at `path`
+      a tab, card, sort or page changed), `"revealed"` (the values a reveal
+      showed), `"landed"` (the page a primary action opened) or `"restored"`
+      (the page and query state a history back brought back); `before` and
+      `after` are what the runner read, as strings. An interaction after the
+      one that failed was never attempted, and is not listed.
+    * `expectations`: each `expect`, `shows`, `task`, `text`, `row` and
+      `request` node of the step's IR `body`, in order, as `%{"node" => n, "type" => type, "status" => "passed"
+      | "failed" | "not_run"}`.
+    * `audit`: for each row action and submit an `expect audit: true` of the
+      step proved, `%{"resource", "action", "record", "status" => "measured",
+      "rows" => [id]}`, the audit rows the host found it by, or `"status" =>
+      "unmeasured"` with a `"reason"` when the host did not say which rows.
+
+  Only a first attempt is evidence: a step that passed with `attempts` over 1 is
+  flaky (`AshJourneys.RunEvidence`).
   """
 
   defstruct [
@@ -39,12 +100,19 @@ defmodule AshJourneys.Manifest.Step do
     :cursor,
     :correlation_id,
     :error,
+    :tour_checked,
+    :snapshot,
+    :interactions,
+    :expectations,
+    :audit,
     attempts: 1,
     span_ids: [],
     figures: [],
     bound: %{},
     tasks: [],
-    shown: []
+    shown: [],
+    awaits: [],
+    requests: []
   ]
 
   @type status :: :passed | :failed | :errored | :skipped
@@ -74,7 +142,14 @@ defmodule AshJourneys.Manifest.Step do
           error: String.t() | nil,
           bound: %{String.t() => String.t()},
           tasks: [task()],
-          shown: [shown()]
+          shown: [shown()],
+          tour_checked: boolean() | nil,
+          snapshot: %{String.t() => AshJourneys.Manifest.Measurement.t()} | nil,
+          interactions: [%{String.t() => term()}] | nil,
+          expectations: [%{String.t() => term()}] | nil,
+          audit: [%{String.t() => term()}] | nil,
+          awaits: [%{String.t() => term()}],
+          requests: [%{String.t() => term()}]
         }
 
   @doc "The step statuses a manifest may record."

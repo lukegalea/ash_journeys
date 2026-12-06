@@ -48,13 +48,14 @@ defmodule AshJourneys.Approval do
   records their exact hashes and the CI job the run came from. A candidate is
   **kept** instead, leaving the approved run in place, when that run already
   proves the same declaration on the same build, the lock records the CI job it
-  came from, and every figure's raster matches it within the lock's tolerance:
+  came from, with `tours: true` it checked its tours (`tours_problems/2`), and
+  every figure's raster matches it within the lock's tolerance:
   re-shooting an unchanged journey then changes no committed file. A run that
   resolved any text differently is approved whole instead. Approval never
   mixes figures from two runs, and never records a hash its files do not have.
   """
 
-  alias AshJourneys.{CiJob, Info, Json, L10n, Lock, Manifest, Raster, Run}
+  alias AshJourneys.{CiJob, Info, Json, L10n, Lock, Manifest, Pending, Purpose, Raster, Run}
   alias AshJourneys.Manifest.{Figure, Step}
 
   @typedoc "How a figure compares with the approved run's."
@@ -82,7 +83,8 @@ defmodule AshJourneys.Approval do
   `mix ash_journeys.approve` passes `AshJourneys.CiJob.fetch/4`). It is called once,
   with the CI run id the run id names and the commit the run's manifests record.
   `opts[:manifest_opts]` are the `AshA2ui.Manifest` options the surfaces render
-  with, for resolving the journeys' labels (`check/4`).
+  with, for resolving the journeys' labels (`check/4`). `opts[:tours]` (off by
+  default) requires that the run checked the journeys' tours (`check/4`).
   """
   @spec approve(Path.t(), String.t(), Lock.declared(), keyword()) ::
           {:ok,
@@ -93,7 +95,8 @@ defmodule AshJourneys.Approval do
          {:ok, candidates} <- Run.load(root, run_id),
          {:ok, ci} <- approvable(run_id, candidates, declared, lock, opts) do
       build = candidates |> hd() |> Map.fetch!(:manifest) |> build()
-      results = Enum.map(candidates, &decide(root, &1, lock, build))
+      tours? = Keyword.get(opts, :tours, false)
+      results = Enum.map(candidates, &decide(root, &1, lock, build, declared, tours?))
       journeys = Enum.reduce(results, lock.journeys, &record(root, &1, ci, &2))
       Lock.write!(%{lock | browser: lock.browser || build, journeys: journeys}, root)
 
@@ -166,15 +169,17 @@ defmodule AshJourneys.Approval do
            "one CI job tests one commit"
        ]}
 
-  defp decide(root, candidate, lock, build) do
+  defp decide(root, candidate, lock, build, declared, tours?) do
     manifest = candidate.manifest
     figures = compare(root, candidate, lock)
     approved = get_in(lock.journeys, [manifest.journey, manifest.locale])
+    approved_manifest = approved && approved_manifest(root, manifest)
 
     kept? =
       approved != nil and approved.hash == manifest.declaration_hash and approved.browser == build and
         CiJob.problems(approved.ci, approved.run) == [] and
-        same_texts?(root, manifest) and
+        same_texts?(approved_manifest, manifest) and
+        checked_tours?(approved_manifest, declared[manifest.journey], tours?) and
         Enum.all?(figures, fn {_key, comparison} -> unchanged?(comparison) end)
 
     %{
@@ -186,14 +191,27 @@ defmodule AshJourneys.Approval do
     }
   end
 
-  defp same_texts?(root, manifest) do
+  # The approved run's manifest, or `nil` when it does not read.
+  defp approved_manifest(root, manifest) do
     dir = Lock.approved_dir(root, manifest.locale, manifest.journey)
 
     case Manifest.read(Path.join(dir, Manifest.file_name())) do
-      {:ok, approved} -> approved.texts == manifest.texts
-      {:error, _problems} -> false
+      {:ok, approved} -> approved
+      {:error, _problems} -> nil
     end
   end
+
+  defp same_texts?(%Manifest{texts: texts}, manifest), do: texts == manifest.texts
+  defp same_texts?(nil, _manifest), do: false
+
+  # With `tours: true`, the approved run is kept only when it checked its tours too: a
+  # run approved before tours were checked is replaced by one that checked them, even
+  # with the same figures, or a reader's tour would rest on a run that never played it.
+  defp checked_tours?(_approved, _journey, false), do: true
+  defp checked_tours?(_approved, nil, true), do: false
+
+  defp checked_tours?(%Manifest{} = approved, %{ir: ir}, true),
+    do: tours_problems(approved, ir) == []
 
   defp unchanged?(:unchanged), do: true
   defp unchanged?({:within_tolerance, _diff}), do: true
@@ -254,6 +272,8 @@ defmodule AshJourneys.Approval do
   `opts[:manifest_opts]` are the `AshA2ui.Manifest` options the surfaces render
   with, for the text checks. `texts: false` leaves the text checks (the texts are
   current, and in the run's language) out, for a caller that makes its own.
+  `tours: true` adds `tours_problems/2`: every step of the main persona on a surface
+  must record `tour_checked: true`, for a project whose runs check tours.
   """
   @spec check(Run.candidate(), Lock.declared(), Lock.t(), keyword()) :: [String.t()]
   def check(%{journey: journey, locale: locale} = candidate, declared, lock, opts \\ []) do
@@ -271,7 +291,10 @@ defmodule AshJourneys.Approval do
 
   @doc """
   Every reason the run `manifest`, whose figures are in `dir`, cannot be approved
-  against `declared` and `lock`, unprefixed. `check/4` is this for a candidate;
+  against `declared` and `lock`, unprefixed. A run of a journey whose purposes do
+  not include `:docs` is never approved: its one reason is
+  `AshJourneys.Purpose.refusal/1`'s. Nor is a run of a pending journey: its one
+  reason is `AshJourneys.Pending.refusal/1`'s. `check/4` is this for a candidate;
   `AshJourneys.Lock.verify/6` asks it of an approved run. Options are
   `check/4`'s.
   """
@@ -282,19 +305,49 @@ defmodule AshJourneys.Approval do
       nil ->
         ["no configured module declares journey #{manifest.journey}"]
 
-      %{ir: ir, hash: hash} = journey ->
-        manifest_opts = Keyword.get(opts, :manifest_opts, [])
-
-        texts =
-          if Keyword.get(opts, :texts, true) and manifest.locale in ir["locales"],
-            do:
-              texts_problems(manifest, journey, manifest_opts) ++
-                language_problems(manifest, journey, manifest_opts),
-            else: []
-
-        run_problems(manifest, ir, hash, lock) ++ steps_problems(manifest, ir, dir) ++ texts
+      %{ir: ir} = journey ->
+        case Purpose.refusal(ir) || Pending.refusal(ir) do
+          nil -> documentation_problems(manifest, dir, journey, lock, opts)
+          reason -> [reason]
+        end
     end
   end
+
+  # Why a run of a documentation journey cannot be approved.
+  defp documentation_problems(manifest, dir, %{ir: ir, hash: hash} = journey, lock, opts) do
+    manifest_opts = Keyword.get(opts, :manifest_opts, [])
+
+    texts =
+      if Keyword.get(opts, :texts, true) and manifest.locale in ir["locales"],
+        do:
+          texts_problems(manifest, journey, manifest_opts) ++
+            language_problems(manifest, journey, manifest_opts),
+        else: []
+
+    run_problems(manifest, ir, hash, lock) ++
+      steps_problems(manifest, ir, dir) ++
+      texts ++ if(Keyword.get(opts, :tours, false), do: tours_problems(manifest, ir), else: [])
+  end
+
+  @doc """
+  Every step of `ir`'s main persona (the first it declares) on a surface that
+  `manifest` does not record as `tour_checked: true`, one line each: a run that
+  did not check the tours a reader will be shown of it. `check/4` asks it with
+  `tours: true`. `[]` when every such step was checked.
+  """
+  @spec tours_problems(Manifest.t(), map()) :: [String.t()]
+  def tours_problems(%Manifest{steps: steps}, %{"personas" => [%{"name" => main} | _]} = ir) do
+    checked = Map.new(steps, &{&1.name, &1.tour_checked})
+
+    for %{"as" => ^main, "surface" => surface, "name" => name} <- ir["steps"],
+        surface != nil,
+        checked[name] != true do
+      "step #{name}: the run did not check its tour of surface #{surface} " <>
+        "(tour_checked is #{inspect(checked[name])}); run it with the tours checked"
+    end
+  end
+
+  def tours_problems(_manifest, _ir), do: []
 
   @doc """
   How the texts `manifest` recorded differ from what `journey`'s text resolves to
@@ -433,9 +486,149 @@ defmodule AshJourneys.Approval do
 
   An evidence sink, which receives a manifest and no directory, checks a run with
   this before it records it.
+
+  ## An operated run, proven by its deployment
+
+  `opts[:proof]` is the host's proof of an `:operated` run: what the deployment the
+  run drove found it recorded itself, as `[{step, correlation_id}]` in the order the
+  steps ran, one entry per step it proved. A runner against a live deployment
+  cannot read that deployment's spans, and nothing it reports is taken on trust, so
+  with a proof:
+
+    * a step that expects a trace is measured only by its proof entry. The
+      correlation id and span ids the runner recorded are diagnosis, neither needed
+      nor read;
+    * no step is asked for a cursor window: the window is over the run's own
+      spans, and a runner against a deployment reads none;
+    * a step the proof names must be one the run recorded, once, in the order the
+      run recorded them, and no two steps share a correlation id;
+    * the run must record `started_at` and `finished_at`, which the host sets from
+      its own clock, and no figures.
+
+  A proof is taken only for an `:operated` run, and an `:operated` run is judged
+  only with one: without `opts[:proof]`, its proof is empty, so each step that
+  expects a trace is unmeasured.
+
+  A run of a pending journey (`AshJourneys.Pending`) is never judged: its one
+  problem is `AshJourneys.Pending.refusal/1`'s.
   """
-  @spec steps_problems(Manifest.t(), map(), Path.t() | :recorded | :none) :: [String.t()]
-  def steps_problems(manifest, ir, figures) do
+  @spec steps_problems(Manifest.t(), map(), Path.t() | :recorded | :none, keyword()) ::
+          [String.t()]
+  def steps_problems(manifest, ir, figures, opts \\ []) do
+    case {Pending.refusal(ir), Keyword.fetch(opts, :proof), manifest.environment} do
+      {reason, _proof, _environment} when is_binary(reason) -> [reason]
+      {nil, :error, :operated} -> proven_steps(manifest, ir, figures, [])
+      {nil, :error, _environment} -> measured_steps(manifest, ir, figures, :recorded)
+      {nil, {:ok, proof}, _environment} -> proven_steps(manifest, ir, figures, proof)
+    end
+  end
+
+  defp proven_steps(%Manifest{environment: :operated} = manifest, ir, figures, proof) do
+    case proof_shape(proof) do
+      [] ->
+        clock_problems(manifest) ++
+          operated_figures(manifest) ++
+          proof_problems(manifest, proof) ++
+          measured_steps(manifest, ir, figures, Map.new(proof))
+
+      malformed ->
+        malformed
+    end
+  end
+
+  defp proven_steps(%Manifest{environment: environment}, _ir, _figures, _proof),
+    do: [
+      "a host proof is taken only for an :operated run; a #{environment} run is measured " <>
+        "by the trace it recorded"
+    ]
+
+  defp proof_shape(proof) when is_list(proof) do
+    for entry <- proof, not proof_entry?(entry) do
+      "the host proof has #{inspect(entry)}, not {step, correlation id} as two non-empty " <>
+        "strings, so it proves nothing"
+    end
+  end
+
+  defp proof_shape(proof),
+    do: [
+      "the host proof is #{inspect(proof)}, not a list of {step, correlation id}, so it " <>
+        "proves nothing"
+    ]
+
+  defp proof_entry?({step, id}),
+    do: is_binary(step) and step != "" and is_binary(id) and id != ""
+
+  defp proof_entry?(_entry), do: false
+
+  defp clock_problems(manifest) do
+    clock =
+      for {key, nil} <- [started_at: manifest.started_at, finished_at: manifest.finished_at] do
+        "the run records no #{key}; an :operated run is dated by its deployment's clock"
+      end
+
+    case manifest do
+      %{started_at: %DateTime{} = started, finished_at: %DateTime{} = finished} ->
+        if DateTime.compare(finished, started) == :lt,
+          do: [
+            "the run finished at #{DateTime.to_iso8601(finished)}, before it started at " <>
+              DateTime.to_iso8601(started)
+          ],
+          else: clock
+
+      _manifest ->
+        clock
+    end
+  end
+
+  defp operated_figures(manifest) do
+    if Enum.any?(manifest.steps, &(&1.figures != [])),
+      do: ["an :operated run records no figures; figures come only from a seeded world"],
+      else: []
+  end
+
+  # Each proven step is one the run recorded, proven once, in the order the run
+  # recorded them, by a correlation id of its own.
+  defp proof_problems(manifest, proof) do
+    recorded = Enum.map(manifest.steps, & &1.name)
+    proven = Enum.map(proof, &elem(&1, 0))
+
+    unrecorded =
+      for step <- Enum.uniq(proven), step not in recorded do
+        "the host proves step #{step}, which the run did not record"
+      end
+
+    twice =
+      for step <- Enum.uniq(proven -- Enum.uniq(proven)) do
+        "the host proves step #{step} more than once; a step is proven by one correlation id"
+      end
+
+    in_run = Enum.uniq(Enum.filter(proven, &(&1 in recorded)))
+    run_order = Enum.filter(recorded, &(&1 in in_run))
+
+    order =
+      if twice == [] and in_run != run_order,
+        do: [
+          "the host proves steps in the order #{Enum.join(in_run, ", ")}, but the run " <>
+            "recorded them as #{Enum.join(run_order, ", ")}"
+        ],
+        else: []
+
+    shared =
+      proof
+      |> Enum.group_by(&elem(&1, 1), &elem(&1, 0))
+      |> Enum.filter(fn {_id, steps} -> length(Enum.uniq(steps)) > 1 end)
+      |> Enum.sort()
+      |> Enum.map(fn {id, steps} ->
+        "steps #{Enum.join(Enum.uniq(steps), ", ")} are proven by one correlation id " <>
+          "#{id}; each step is proven by its own"
+      end)
+
+    unrecorded ++ twice ++ order ++ shared
+  end
+
+  # `trace` is `:recorded` (a trace is the correlation id and span ids the run
+  # recorded) or the host's proof by step name (a trace is the host's entry).
+  defp measured_steps(manifest, ir, figures, trace) do
     declared = Enum.map(ir["steps"], & &1["name"])
     recorded = Enum.map(manifest.steps, & &1.name)
     steps = Map.new(ir["steps"], &{&1["name"], &1})
@@ -458,7 +651,11 @@ defmodule AshJourneys.Approval do
     sequence ++
       Enum.flat_map(manifest.steps, fn step ->
         if ir_step = steps[step.name],
-          do: Enum.map(step_problems(step, ir_step, figures), &"step #{step.name} #{&1}"),
+          do:
+            Enum.map(
+              step_problems(step, ir_step, figures, trace),
+              &"step #{step.name} #{&1}"
+            ),
           else: []
       end)
   end
@@ -476,7 +673,10 @@ defmodule AshJourneys.Approval do
   Unprefixed; `[]` when it is.
   """
   @spec step_problems(Step.t(), map(), Path.t() | :recorded | :none) :: [String.t()]
-  def step_problems(%Step{} = step, ir_step, figures) do
+  def step_problems(%Step{} = step, ir_step, figures),
+    do: step_problems(step, ir_step, figures, :recorded)
+
+  defp step_problems(step, ir_step, figures, trace) do
     traced? =
       Enum.any?(
         ir_step["body"],
@@ -490,17 +690,99 @@ defmodule AshJourneys.Approval do
         step.status != :passed && "#{step.status}#{if step.error, do: ": " <> step.error}",
         step.attempts != 1 &&
           "took #{step.attempts} attempts; only a pass on the first attempt is approvable",
-        step.cursor == nil && "recorded no cursor window, so its assertions were not measured",
-        (traced? and (step.correlation_id == nil or step.span_ids == [])) &&
-          "expects a trace but recorded no correlation id and span ids, so it was not measured"
+        (step.cursor == nil and trace == :recorded) &&
+          "recorded no cursor window, so its assertions were not measured",
+        traced? && trace_problem(step, trace)
       ]
       |> Enum.filter(&is_binary/1)
 
     problems ++
       bound_problems(step, ir_step) ++
       tasks_problems(step, ir_step) ++
-      shown_problems(step, ir_step) ++ figures_problems(step, ir_step, figures)
+      shown_problems(step, ir_step) ++
+      awaits_problems(step, ir_step) ++
+      requests_problems(step, ir_step) ++ figures_problems(step, ir_step, figures)
   end
+
+  # Every `await` of the step is recorded as visible within its bound, and nothing
+  # else is.
+  defp awaits_problems(step, ir_step) do
+    declared =
+      for {%{"type" => "await"} = await, node} <- Enum.with_index(ir_step["body"]),
+          do: {node, await}
+
+    recorded = Map.new(step.awaits, &{&1["node"], &1})
+
+    Enum.flat_map(declared, fn {node, %{"within" => within} = await} ->
+      what = "awaits #{await["kind"]} #{await["binding"]}"
+
+      case recorded[node] do
+        nil ->
+          ["#{what} but recorded no measurement of it, so it was not measured"]
+
+        %{"status" => "visible", "waited_ms" => waited} when waited <= within ->
+          []
+
+        %{"status" => "visible", "waited_ms" => waited} ->
+          ["#{what} within #{within} ms but it took #{waited} ms"]
+
+        %{"status" => status} = measured ->
+          ["#{what} but it ended #{status}#{stalled(measured)}"]
+      end
+    end) ++
+      for node <- Map.keys(recorded) -- Enum.map(declared, &elem(&1, 0)),
+          do: "recorded an await at node #{node}, which is not one of its awaits"
+  end
+
+  defp stalled(%{"stalled_at" => stage}), do: " (stalled at #{stage})"
+  defp stalled(_measured), do: ""
+
+  # Every request the step expects is matched by a request it recorded, and every
+  # request recorded for it was answered below 400, as the manifest records the
+  # browser saw it: the runner's word that the step passed is not read for it.
+  defp requests_problems(step, ir_step) do
+    recorded = Enum.group_by(step.requests, & &1["node"])
+
+    for {%{"type" => "request"} = request, node} <- Enum.with_index(ir_step["body"]),
+        problem <- [request_problem(describe_request(request), Map.get(recorded, node, []))],
+        problem != nil,
+        do: problem
+  end
+
+  defp request_problem(what, []),
+    do: "expects #{what} but recorded no such request, so it was not measured"
+
+  defp request_problem(what, requests) do
+    case Enum.find(requests, &(not (is_integer(&1["status"]) and &1["status"] < 400))) do
+      nil ->
+        nil
+
+      %{"status" => status} when is_integer(status) ->
+        "expects #{what} but it was answered #{status}"
+
+      _unanswered ->
+        "expects #{what} but no answer to it was recorded, so it was not measured"
+    end
+  end
+
+  defp describe_request(%{"protocol" => "graphql"} = request),
+    do: "GraphQL #{request["operation_type"]} #{request["operation"]}"
+
+  defp describe_request(%{"protocol" => "http"} = request),
+    do: "#{request["method"]} #{request["route"]}"
+
+  defp trace_problem(%Step{correlation_id: id, span_ids: [_ | _]}, :recorded) when id != nil,
+    do: nil
+
+  defp trace_problem(_step, :recorded),
+    do: "expects a trace but recorded no correlation id and span ids, so it was not measured"
+
+  defp trace_problem(%Step{name: name}, proof) when is_map_key(proof, name), do: nil
+
+  defp trace_problem(_step, _proof),
+    do:
+      "expects a trace but its deployment proved no correlation id for it, so it was not " <>
+        "measured"
 
   # Every record a `submit … as:` binds is recorded, and nothing else is.
   defp bound_problems(step, ir_step) do

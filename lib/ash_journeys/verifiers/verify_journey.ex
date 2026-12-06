@@ -4,9 +4,14 @@ defmodule AshJourneys.Verifiers.VerifyJourney do
 
     * journey names are unique in the module, locales are given, and the metadata is
       JSON data;
+    * its purposes (`AshJourneys.Purpose`) are known, given, and each given once,
+      and a documentation journey (`:docs` among them) names its `kind`;
+    * a pending journey (`AshJourneys.Pending`) gives a reason that is not blank;
     * persona and step names are unique, and every step's `as:` names a persona;
-    * every step has narration (a `say`), and each `say`'s `%{name}` placeholders
-      and its `ui/1` bindings match one to one;
+    * every step of a documentation journey has narration (a `say`), and each
+      `say`'s `%{name}` placeholders and its `ui/1` bindings match one to one;
+    * a `back` names either a wizard form or, for browser history, both `to:` and
+      `anchor:`;
     * every binding a step names (`on:`, `{:row, binding}`, `expect record:`,
       `expect … subject:`) is
       bound by the world or by an earlier `submit … as:`, a `submit` never rebinds
@@ -15,29 +20,50 @@ defmodule AshJourneys.Verifiers.VerifyJourney do
     * figure names are unique in their step, a `:dialog` frame follows a row
       action declared `confirm: true`, and every mask has a fixed-width box;
     * every `expect` expects something, `one_correlation` and `audit` qualify a
-      trace, and `task` and `subject` are given together.
+      trace, and `task` and `subject` are given together;
+    * every step's `in:` names an app of the module;
+    * every anchor a `click`, `fill`, `select`, `expect text:` or `expect row:`
+      names is an anchor id or a scoped name (`scope/id`), never a CSS selector,
+      whether or not the journey is pending;
+    * an `await` waits on a bound record, and the module names a probe
+      (`AshJourneys.Probe`) that answers its kind;
+    * an `expect row:` names the binding whose row it expects (`on:`) and the texts
+      it shows (`text:`), and an `expect request:` names a GraphQL operation or an
+      HTTP route (starting with `/`);
+    * each binding an `open` names is bound.
   """
 
   use Spark.Dsl.Verifier
 
   alias AshJourneys.Dsl.{
+    Await,
+    Back,
+    Click,
     Expect,
     Fill,
     Figure,
     Journey,
     OpenRow,
+    PrimaryAction,
+    Reveal,
     RowAction,
+    Open,
     Say,
+    Select,
     Step,
     Submit,
     World
   }
 
-  alias AshJourneys.{Info, Ir, Ui}
+  alias AshJourneys.{Info, Ir, Purpose, Ui}
   alias AshJourneys.Verifiers.Errors
 
   @placeholder ~r/%\{(\w+)\}/
   @css_length ~r/\A\d+(\.\d+)?(px|rem|em|ch)\z/
+  # An anchor id, or a scoped name: the test ids of its scope, then its id, joined
+  # with `/` (`AshJourneys.Anchors.Dom`).
+  @anchor_id ~r/\A(?:[A-Za-z0-9_][A-Za-z0-9_.:-]*\/)*[A-Za-z0-9_][A-Za-z0-9_.:-]*\z/
+  @graphql_name ~r/\A[_A-Za-z][_0-9A-Za-z]*\z/
 
   @impl true
   def verify(dsl_state) do
@@ -91,8 +117,69 @@ defmodule AshJourneys.Verifiers.VerifyJourney do
           [err(dsl, journey, journey, [], "metadata must be JSON data: #{Exception.message(e)}")]
       end
 
-    locales ++ metadata
+    locales ++ metadata ++ purposes(dsl, journey) ++ pending(dsl, journey)
   end
+
+  defp pending(_dsl, %Journey{pending: nil}), do: []
+
+  defp pending(dsl, %Journey{pending: reason} = journey) do
+    if String.trim(reason) == "",
+      do: [
+        err(dsl, journey, journey, [], """
+        journey #{inspect(journey.name)} is pending with a blank reason; say what it \
+        waits for, as in pending "needs archived records in the world"\
+        """)
+      ],
+      else: []
+  end
+
+  defp purposes(dsl, %Journey{purpose: purposes} = journey) do
+    known = Purpose.all()
+    name = inspect(journey.name)
+
+    empty =
+      if purposes == [],
+        do: [
+          err(dsl, journey, journey, [], """
+          journey #{name} declares no purpose; give it one or more of #{inspect(known)}, \
+          or leave `purpose` out for the default, [:docs]\
+          """)
+        ],
+        else: []
+
+    unknown =
+      for purpose <- Enum.uniq(purposes), purpose not in known do
+        err(dsl, journey, journey, [], """
+        journey #{name} declares purpose #{inspect(purpose)}, which is not a journey purpose; \
+        the purposes are #{inspect(known)}\
+        """)
+      end
+
+    repeated =
+      for {purpose, count} <- Enum.frequencies(purposes), count > 1 do
+        err(
+          dsl,
+          journey,
+          journey,
+          [],
+          "journey #{name} declares purpose #{inspect(purpose)} more than once"
+        )
+      end
+
+    kindless =
+      if docs?(journey) and is_nil(journey.kind),
+        do: [
+          err(dsl, journey, journey, [], """
+          journey #{name} is a documentation journey (its purposes include :docs) and names \
+          no kind; give it `kind :how_to` or `kind :tutorial`\
+          """)
+        ],
+        else: []
+
+    empty ++ unknown ++ repeated ++ kindless
+  end
+
+  defp docs?(%Journey{purpose: purposes}), do: :docs in purposes
 
   defp duplicates(dsl, journey, entities, kind) do
     entities
@@ -146,6 +233,18 @@ defmodule AshJourneys.Verifiers.VerifyJourney do
   defp step(dsl, journey, %Step{} = step, personas, bound) do
     path = [:step, step.name]
 
+    apps = Spark.Dsl.Verifier.get_persisted(dsl, :apps, %{})
+
+    app =
+      if step.in == nil or Map.has_key?(apps, step.in),
+        do: [],
+        else: [
+          err(dsl, journey, step, path, """
+          step #{inspect(step.name)} walks app #{inspect(step.in)}, which is not an app of this \
+          module (#{inspect(apps |> Map.keys() |> Enum.sort())})\
+          """)
+        ]
+
     persona =
       if step.as in personas,
         do: [],
@@ -157,18 +256,19 @@ defmodule AshJourneys.Verifiers.VerifyJourney do
         ]
 
     narration =
-      if Enum.any?(step.narration, &match?(%Say{}, &1)),
+      if not docs?(journey) or Enum.any?(step.narration, &match?(%Say{}, &1)),
         do: [],
         else: [
           err(dsl, journey, step, path, """
           step #{inspect(step.name)} has no narration; give it a `say` that tells the reader what \
-          happens\
+          happens (a journey whose purposes include :docs is narrated)\
           """)
         ]
 
     {body, bound} = body(dsl, journey, path, step.body, bound)
 
     {Enum.concat([
+       app,
        persona,
        narration,
        duplicates(dsl, journey, for(%Figure{} = figure <- step.body, do: figure), "figure"),
@@ -230,6 +330,36 @@ defmodule AshJourneys.Verifiers.VerifyJourney do
   defp entry(dsl, journey, path, %OpenRow{} = open_row, bound, _confirmed?),
     do: binding(dsl, journey, path, open_row, open_row.on, bound)
 
+  defp entry(dsl, journey, path, %entity{on: on} = step, bound, _confirmed?)
+       when entity in [PrimaryAction, Reveal],
+       do: binding(dsl, journey, path, step, on, bound)
+
+  defp entry(dsl, journey, path, %Back{} = back, _bound, _confirmed?) do
+    case back do
+      %Back{form: form, to: nil, anchor: nil} when is_binary(form) ->
+        []
+
+      %Back{form: nil, to: to, anchor: anchor} when to != nil and is_binary(anchor) ->
+        []
+
+      %Back{form: form} when is_binary(form) ->
+        [
+          err(dsl, journey, back, path, """
+          back #{inspect(form)} steps a wizard back; browser history is `back to: surface, \
+          anchor: "<table>.history"` without a form, so give one or the other\
+          """)
+        ]
+
+      %Back{} ->
+        [
+          err(dsl, journey, back, path, """
+          back needs a wizard form (`back "form"`) or, for browser history, both `to:` \
+          (the surface it returns to) and `anchor:` (its history anchor)\
+          """)
+        ]
+    end
+  end
+
   defp entry(dsl, journey, path, %Submit{as: name} = submit, bound, _confirmed?) do
     if name != nil and name in bound,
       do: [
@@ -239,6 +369,74 @@ defmodule AshJourneys.Verifiers.VerifyJourney do
         """)
       ],
       else: []
+  end
+
+  defp entry(dsl, journey, path, %Fill{form: nil, anchor: anchor} = fill, _bound, _confirmed?) do
+    anchor_id(dsl, journey, path, fill, "fill", anchor) ++
+      case json_problem(fill.with) do
+        nil ->
+          []
+
+        problem ->
+          [
+            err(
+              dsl,
+              journey,
+              fill,
+              path,
+              "fill #{inspect(anchor)}: `with` must be JSON data: #{problem}"
+            )
+          ]
+      end
+  end
+
+  defp entry(dsl, journey, path, %Click{anchor: anchor} = click, _bound, _confirmed?),
+    do: anchor_id(dsl, journey, path, click, "click", anchor)
+
+  defp entry(dsl, journey, path, %Select{anchor: anchor} = select, _bound, _confirmed?),
+    do: anchor_id(dsl, journey, path, select, "select", anchor)
+
+  defp entry(dsl, journey, path, %Open{bindings: bindings} = open, bound, _confirmed?) do
+    Enum.flat_map(bindings, fn
+      {_param, name} when is_atom(name) ->
+        binding(dsl, journey, path, open, name, bound)
+
+      {param, other} ->
+        [
+          err(dsl, journey, open, path, """
+          open #{inspect(open.surface)}: #{inspect(param)} names a binding, got #{inspect(other)}\
+          """)
+        ]
+    end)
+  end
+
+  defp entry(dsl, journey, path, %Await{visible: {kind, name}} = await, bound, _confirmed?) do
+    probe = Spark.Dsl.Verifier.get_persisted(dsl, :probe)
+
+    probe_errors =
+      cond do
+        probe == nil ->
+          [
+            err(dsl, journey, await, path, """
+            await needs a probe; name the host's AshJourneys.Probe with \
+            `use AshJourneys.Journeys, probe: …`\
+            """)
+          ]
+
+        Code.ensure_loaded?(probe) and function_exported?(probe, :kinds, 0) and
+            kind not in probe.kinds() ->
+          [
+            err(dsl, journey, await, path, """
+            await visible: #{inspect({kind, name})}: #{inspect(probe)} does not answer for \
+            #{inspect(kind)} (it answers for #{inspect(probe.kinds())})\
+            """)
+          ]
+
+        true ->
+          []
+      end
+
+    binding(dsl, journey, path, await, name, bound) ++ probe_errors
   end
 
   defp entry(dsl, journey, path, %Fill{values: values} = fill, _bound, _confirmed?) do
@@ -276,14 +474,16 @@ defmodule AshJourneys.Verifiers.VerifyJourney do
   defp entry(dsl, journey, path, %Expect{} = expect, bound, _confirmed?) do
     nothing =
       if expect.trace == [] and is_nil(expect.record) and is_nil(expect.lands_on) and
-           not expect.audit and expect.shows == [] and is_nil(expect.task),
+           not expect.audit and expect.shows == [] and is_nil(expect.task) and
+           expect.text == [] and is_nil(expect.row) and expect.request == [],
          do: [
            err(
              dsl,
              journey,
              expect,
              path,
-             "expect expects nothing; give it a trace, record, lands_on, shows or task"
+             "expect expects nothing; give it a trace, record, lands_on, shows, task, " <>
+               "text, row or request"
            )
          ],
          else: []
@@ -305,7 +505,20 @@ defmodule AshJourneys.Verifiers.VerifyJourney do
         nil -> []
       end
 
-    nothing ++ qualifiers ++ record ++ task(dsl, journey, path, expect, bound)
+    texts =
+      Enum.flat_map(expect.text, fn {anchor, _text} ->
+        anchor_id(dsl, journey, path, expect, "expect text", anchor)
+      end)
+
+    Enum.concat([
+      nothing,
+      qualifiers,
+      record,
+      task(dsl, journey, path, expect, bound),
+      texts,
+      row(dsl, journey, path, expect, bound),
+      Enum.flat_map(expect.request, &request(dsl, journey, path, expect, &1))
+    ])
   end
 
   defp entry(_dsl, _journey, _path, _open, _bound, _confirmed?), do: []
@@ -332,6 +545,79 @@ defmodule AshJourneys.Verifiers.VerifyJourney do
 
   defp task(dsl, journey, path, %Expect{subject: name} = expect, bound),
     do: binding(dsl, journey, path, expect, name, bound)
+
+  defp row(_dsl, _journey, _path, %Expect{row: nil}, _bound), do: []
+
+  defp row(dsl, journey, path, %Expect{row: {anchor, opts}} = expect, bound) do
+    unknown = Keyword.keys(opts) -- [:on, :text]
+    text = Keyword.get(opts, :text, [])
+
+    Enum.concat([
+      anchor_id(dsl, journey, path, expect, "expect row", anchor),
+      if(unknown == [],
+        do: [],
+        else: [
+          err(dsl, journey, expect, path, """
+          expect row #{inspect(anchor)} takes `on:` and `text:`, got #{inspect(unknown)}\
+          """)
+        ]
+      ),
+      case Keyword.fetch(opts, :on) do
+        {:ok, name} when is_atom(name) and name != nil ->
+          binding(dsl, journey, path, expect, name, bound)
+
+        _missing ->
+          [
+            err(dsl, journey, expect, path, """
+            expect row #{inspect(anchor)} needs `on: binding`, the record whose row it expects\
+            """)
+          ]
+      end,
+      if(is_binary(text) or (is_list(text) and Enum.all?(text, &is_binary/1)),
+        do: [],
+        else: [
+          err(dsl, journey, expect, path, """
+          expect row #{inspect(anchor)}: `text:` is a string or a list of strings, \
+          got #{inspect(text)}\
+          """)
+        ]
+      )
+    ])
+  end
+
+  defp request(dsl, journey, path, expect, {:graphql, operation, _type}) do
+    if Regex.match?(@graphql_name, operation),
+      do: [],
+      else: [
+        err(dsl, journey, expect, path, """
+        expect request: #{inspect(operation)} is not a GraphQL operation name\
+        """)
+      ]
+  end
+
+  defp request(dsl, journey, path, expect, {:http, _method, route}) do
+    if String.starts_with?(route, "/") and not String.contains?(route, ["?", "#", " "]),
+      do: [],
+      else: [
+        err(dsl, journey, expect, path, """
+        expect request: #{inspect(route)} is not a route; write the path from `/`, with \
+        ids as `:id` and no query\
+        """)
+      ]
+  end
+
+  # An anchor of a DOM manifest is named by its id. A CSS selector is an error
+  # even in a pending journey: it never becomes an anchor.
+  defp anchor_id(dsl, journey, path, entity, what, anchor) do
+    if Regex.match?(@anchor_id, anchor),
+      do: [],
+      else: [
+        err(dsl, journey, entity, path, """
+        #{what} #{inspect(anchor)} is not an anchor id; name an anchor of the app's DOM \
+        manifest (a test id, or a role and translation key), never a CSS selector\
+        """)
+      ]
+  end
 
   defp json_problem(value) do
     Ir.json(value)

@@ -1,0 +1,33 @@
+# Changelog
+
+## Unreleased
+
+- A surface's A2UI manifest of any version but 3, or with no version, is refused, naming the surface
+  and the version it has (`AshJourneys.SurfaceLookup.checked/2`), instead of failing on a missing key.
+  A host on an ash_a2ui that emits version 2 must move to one that emits version 3.
+- DOM anchor manifests have a format 2, whose anchors may carry a `scope`: the test id of the element
+  an anchor is inside, or a chain of them. Anchors with different scopes may share an id; a journey
+  names one as `"scope/id"`, and a shared id named alone is a compile error listing the names. The
+  locator `AshJourneys.Anchors.Dom` returns carries the scope. Format 1 manifests are still read, and
+  no journey's IR or hash changes.
+- A journey module can walk more than one app: `use AshJourneys.Journeys, apps: [...], default_app: ...`,
+  and `step …, in: :app`. The IR records a step's app only when it is not the default app, so every
+  journey on one app keeps its IR and hash.
+- `AshJourneys.AnchorProvider`: each app names the provider that says which step kinds it supports
+  and checks what its steps name. `AshJourneys.Anchors.A2ui` holds the checks journeys made before;
+  `AshJourneys.Anchors.Dom` reads a JSON manifest of DOM anchors (schema in
+  `priv/schemas/dom-anchors.schema.json`) and resolves accessible names per locale.
+- DOM step kinds: `click`, `fill anchor, with:`, `select anchor, option:`, `expect text:` and
+  `expect row:`. A CSS selector where an anchor id belongs is a compile error.
+- `await visible: {kind, binding}, within: ms`, answered by the host's `AshJourneys.Probe`; the wait is
+  measured, and a timeout errors the step.
+- `expect request:` names a GraphQL operation or an HTTP route a step must have made.
+- `open surface, param: binding` names the bound records a surface's address takes.
+- `AshJourneys.Persona.sign_in/3` (optional) signs a persona in to each app it walks.
+- Run manifests record each step's `awaits` and `requests`, and the run's `har` file; approval asks for
+  each await and expected request to be recorded.
+- Approval reads each expected request's answer from the manifest: a request recorded with no answer,
+  or answered 400 or more, does not measure the step, whatever the runner said of it. A runner that
+  raises on such an answer, as `ash_browser_tests` does, records no different run.
+- A recorded request may carry the `trace_id` it was sent with and the `server` span (`trace_id`,
+  `span_id`) the app's backend recorded for it.

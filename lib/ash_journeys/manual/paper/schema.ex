@@ -1,4 +1,4 @@
-if Code.ensure_loaded?(AshPaper.Schema) do
+if Code.ensure_loaded?(AshPaper.Raster) do
   defmodule AshJourneys.Manual.Paper.Schema do
     @moduledoc """
     What a manual's PDF may state, read from a plain map

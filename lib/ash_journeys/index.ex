@@ -19,14 +19,20 @@ defmodule AshJourneys.Index do
   that is not proven gives its id, kind, surfaces, status and the reasons, and
   nothing it would say.
 
+  A journey whose purposes do not include `:docs` (`AshJourneys.Purpose`) is never
+  proven: `status/5` and `guide/5` give it the refusal `:not_docs`, with its
+  reason, and `for_surface/2` leaves it out. Nor is a pending journey
+  (`AshJourneys.Pending`): its refusal is `:pending`.
+
   The commit a proof names is the one the approved run's manifest recorded, never
   the repository's current state: nothing here reads git.
   """
 
-  alias AshJourneys.{Info, Lock, Manifest, SurfaceLookup, Transitions}
+  alias AshJourneys.{Info, Lock, Manifest, Pending, Purpose, SurfaceLookup, Transitions}
 
   # The body node types that act on the surface the persona is on.
-  @acts ~w(row_action fill next_step back submit open_row search)
+  @acts ~w(row_action fill next_step back submit open_row search) ++
+          ~w(primary_action reveal select_card tab sort page)
 
   @typedoc "A declared journey, as `AshJourneys.Lock.declared/1` gives each one."
   @type journey :: %{
@@ -40,9 +46,12 @@ defmodule AshJourneys.Index do
   are the IR's strings.
 
     * `opens`: the surfaces a step opens;
-    * `lands_on`: the surfaces a step expects its persona to land on;
+    * `lands_on`: the surfaces a step expects its persona to land on, or goes back
+      to in the browser's history;
     * `acts_on`: the surfaces a step performs a row action on, fills, walks or
-      submits a form on, or opens or searches a table row on;
+      submits a form on, opens or searches a table row on, or acts on through one
+      of the manifest's anchors (a primary action, a reveal, a card, a tab, a sort
+      or a page);
     * `surfaces`: all three, once each;
     * `tables`: the tables a figure frames, a row action belongs to, or a step
       opens a row of or searches;
@@ -105,11 +114,12 @@ defmodule AshJourneys.Index do
   @typedoc """
   A journey in one locale, as a guide shows it (`guide/5`). `title`, `goal`,
   `outcome` and `steps` are `nil` unless `status` is `:proven`, and `proof` is
-  `nil` unless it is; `reasons` is `[]` when it is.
+  `nil` unless it is; `reasons` is `[]` when it is. `kind` is `nil` only for a
+  journey that is not a documentation journey, which is never proven.
   """
   @type guide :: %{
           id: String.t(),
-          kind: atom(),
+          kind: atom() | nil,
           locale: String.t(),
           surfaces: [String.t()],
           status: :proven | Lock.refusal(),
@@ -252,14 +262,20 @@ defmodule AshJourneys.Index do
   defp surface_id(nil), do: {:error, "its persona has no surface open"}
 
   @doc """
-  The ids of the `declared` journeys that open, land on or act on `surface` (an
-  id, as an atom or a string), sorted.
+  The ids of the `declared` documentation journeys (`AshJourneys.Purpose.docs?/1`)
+  that open, land on or act on `surface` (an id, as an atom or a string), sorted.
+  A journey whose purposes do not include `:docs`, or a pending one
+  (`AshJourneys.Pending`), is never offered to a reader.
   """
   @spec for_surface(Lock.declared(), atom() | String.t()) :: [String.t()]
   def for_surface(declared, surface) do
     surface = to_string(surface)
 
-    for {id, %{ir: ir}} <- Enum.sort(declared), surface in surfaces(ir), do: id
+    for {id, %{ir: ir}} <- Enum.sort(declared),
+        Purpose.docs?(ir),
+        not Pending.pending?(ir),
+        surface in surfaces(ir),
+        do: id
   end
 
   @doc "The surfaces a journey's IR opens, lands on or acts on, sorted."
@@ -282,13 +298,18 @@ defmodule AshJourneys.Index do
   defp surface_ref(%{"type" => "expect", "lands_on" => surface}) when surface != nil,
     do: {:lands_on, surface}
 
+  defp surface_ref(%{"type" => "back", "to" => surface}), do: {:lands_on, surface}
+
   defp surface_ref(%{"type" => type, "surface" => surface})
        when type in @acts and surface != nil,
        do: {:acts_on, surface}
 
   defp surface_ref(_item), do: nil
 
-  defp body(ir), do: for(step <- ir["steps"], item <- step["body"], do: item)
+  # What the journey does on the default app, whose surfaces the index names; steps
+  # on another app (`"app"`) are on that app's surfaces.
+  defp body(ir),
+    do: for(step <- ir["steps"], not Map.has_key?(step, "app"), item <- step["body"], do: item)
 
   @doc """
   Whether `journey` is proven in `locale` under the project root `root`, by the
@@ -325,7 +346,7 @@ defmodule AshJourneys.Index do
   def guide(root, lock, %{ir: ir} = journey, locale, opts \\ []) do
     base = %{
       id: ir["id"],
-      kind: String.to_existing_atom(ir["kind"]),
+      kind: ir["kind"] && String.to_existing_atom(ir["kind"]),
       locale: locale,
       surfaces: surfaces(ir),
       proof: nil,
@@ -359,10 +380,7 @@ defmodule AshJourneys.Index do
       name: name,
       as: step["as"],
       surface: step["surface"],
-      narration:
-        step["narration"]
-        |> Enum.with_index(1)
-        |> Enum.map(fn {item, n} -> narration(item, texts, "#{name}.narration.#{n}", name) end),
+      narration: narration(step, texts),
       figures:
         for %{"type" => "figure", "name" => figure} <- step["body"] do
           approved = Map.fetch!(entry.figures, Manifest.figure_key(name, figure))
@@ -375,6 +393,15 @@ defmodule AshJourneys.Index do
           }
         end
     }
+  end
+
+  @doc false
+  # A step's narration, in `t:step/0`'s shape, from `texts` keyed as a run records them.
+  @spec narration(map(), %{String.t() => String.t()}) :: [map()]
+  def narration(%{"name" => name, "narration" => narration}, texts) do
+    narration
+    |> Enum.with_index(1)
+    |> Enum.map(fn {item, n} -> narration(item, texts, "#{name}.narration.#{n}", name) end)
   end
 
   defp narration(%{"type" => "say", "bindings" => bindings}, texts, key, step) do

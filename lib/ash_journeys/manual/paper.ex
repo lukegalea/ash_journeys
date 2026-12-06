@@ -1,4 +1,7 @@
-if Code.ensure_loaded?(AshPaper.Render) do
+if Code.ensure_loaded?(AshPaper.Raster) do
+  # Compiled only with an ash_paper that has figures (AshPaper.Raster), the newest kernel the
+  # adapter uses: under an older one, kept with `override: true`, the adapter is skipped (as are
+  # its Schema and Layout) rather than failing to compile.
   defmodule AshJourneys.Manual.Paper do
     @moduledoc """
     A manual as a PDF, rendered by ash_paper. Compiled only when ash_paper is
@@ -148,7 +151,8 @@ if Code.ensure_loaded?(AshPaper.Render) do
     @doc """
     Makes every configured manual again and compares it with what is committed
     under the project root `root`: each PDF's bytes, each lock entry field by
-    field, entries and PDFs nothing makes any more, and the lock file's bytes.
+    field, entries and PDFs nothing makes any more, top-level lock keys the task does not
+    write, and the lock file's bytes.
     `:ok`, or every difference, each named.
     """
     @spec check(Path.t(), Lock.declared(), %{String.t() => Manual.t()}, keyword()) ::
@@ -160,6 +164,7 @@ if Code.ensure_loaded?(AshPaper.Render) do
 
         problems =
           Enum.flat_map(made, &compare(&1, committed, root)) ++
+            unknown_keys(committed, expected) ++
             orphans(committed, expected) ++
             stray_files(root, made) ++
             bytes(root, committed, expected)
@@ -237,6 +242,12 @@ if Code.ensure_loaded?(AshPaper.Render) do
             ["#{name}: #{Enum.join(at, ".")} is #{inspect(a)} in the lock, #{inspect(b)} now"]
         end
       end)
+    end
+
+    # The task writes the keys of `lock/1` and no others.
+    defp unknown_keys(committed, expected) do
+      for key <- Enum.sort(Map.keys(committed) -- Map.keys(expected)),
+          do: "priv/journeys/manuals.lock.json has a key the task does not write: #{key}"
     end
 
     defp orphans(committed, expected) do
@@ -577,6 +588,7 @@ if Code.ensure_loaded?(AshPaper.Render) do
     @doc """
     Compares the blocks of a manual's PDF in `locale` (`AshPaper.Verify.blocks/3`)
     with what its declaration resolves to now, without the payload: each journey's
+    contents entry (present, since the manual always prints its contents list),
     heading (its title) and goal, and each step's number, persona label and "what
     to do" (`what_to_do/2` over `AshJourneys.L10n.texts/3` and the note words), in
     the order the manual holds them; that each step's figures, and no others,
@@ -651,11 +663,20 @@ if Code.ensure_loaded?(AshPaper.Render) do
               do: [": the PDF prints a step the declaration does not have"],
               else: []
 
-          Enum.reject(header ++ steps, &is_nil/1) ++ extra ++ placement(order, ir, key)
+          Enum.reject(header ++ steps ++ [contents(blocks, key)], &is_nil/1) ++
+            extra ++ placement(order, ir, key)
 
         {:error, problems} ->
           Enum.map(problems, &" does not resolve: #{&1}")
       end
+    end
+
+    # ash_paper compares the contents list only when the layout prints one, so a manual
+    # that must have one asks for each journey's entry itself.
+    defp contents(blocks, key) do
+      if Map.has_key?(blocks, "contents:#{key}"),
+        do: nil,
+        else: ": the contents list has no entry for it"
     end
 
     # The figures the PDF prints after each step's row (before the next row), in

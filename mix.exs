@@ -13,7 +13,10 @@ defmodule AshJourneys.MixProject do
       deps: deps(),
       description:
         "Declarative user journeys for Ash: one declaration, proven by runs, published as docs.",
-      package: [licenses: ["MIT"], files: ~w(lib mix.exs README.md usage-rules.md LICENSE)],
+      package: [
+        licenses: ["MIT"],
+        files: ~w(lib priv mix.exs README.md CHANGELOG.md usage-rules.md LICENSE)
+      ],
       docs: [main: "readme", extras: ["README.md"]]
     ]
   end
@@ -28,7 +31,7 @@ defmodule AshJourneys.MixProject do
   defp deps do
     [
       {:spark, "~> 2.7"},
-      {:ash, "~> 3.37"},
+      {:ash, "~> 3.39"},
       {:gettext, "~> 1.0"},
       {:expo, "~> 1.0"},
       {:jason, "~> 1.4"},
@@ -38,7 +41,7 @@ defmodule AshJourneys.MixProject do
       {:ash_state_machine, "~> 0.2", optional: true},
       {:ash_paper,
        github: "lukegalea/ash_paper",
-       ref: "dd2b7cdda9e66880704b2d151ac8a964bec2a893",
+       ref: "aceece6fbad97ef1e24593efd763b8696e71ee59",
        optional: true},
       {:ex_doc, "~> 0.38", only: :dev, runtime: false},
       {:jsv, "~> 0.26", only: :test, runtime: false},

@@ -5,6 +5,11 @@ defmodule AshJourneys.Dsl do
   A journey's steps reference what the application already declares, and the
   verifiers check every reference when the module compiles:
 
+    * anchors (`primary_action`, `reveal`, `select_card`, `tab`, `sort`, `page`,
+      and `back to: …, anchor: …`) against the `anchors` of the `AshA2ui.Manifest`
+      of the surface the step acts on: the anchor exists, and is of the kind the
+      step needs (`anchored_kinds/0`);
+
     * surface ids (`open`, `lands_on`, `ui/1`) against the host's
       `AshJourneys.SurfaceRegistry`;
     * row-action and table ids (`row_action`, `frame: {:table, id}`,
@@ -20,8 +25,16 @@ defmodule AshJourneys.Dsl do
       `AshJourneys.ProcessRegistry` gives, compiled by ash_bpmn: the process
       exists and the task is one of its user tasks.
 
+  Those checks are the A2UI provider's (`AshJourneys.Anchors.A2ui`). A module that
+  walks more than one app (`use AshJourneys.Journeys, apps: …`) checks each step
+  on its app (`in:`) with that app's provider: `AshJourneys.Anchors.Dom` checks the
+  anchors `click`, `fill … with:`, `select`, `expect text:` and `expect row:` name
+  against the app's DOM manifest, and a step kind an app does not support is an
+  error.
+
   They also check the journey on its own terms: personas, bound records, narration,
-  placeholders and masks (`AshJourneys.Verifiers.VerifyJourney`).
+  placeholders and masks, `await` and `expect request:`
+  (`AshJourneys.Verifiers.VerifyJourney`).
 
   Verification errors carry the location of the declaration they are about. Like
   every Spark verifier, they are reported when the module is verified and fail
@@ -43,18 +56,53 @@ defmodule AshJourneys.Dsl do
 
   @offset_units [:second, :minute, :hour, :day]
 
+  @http_methods [:get, :post, :put, :patch, :delete, :head, :options]
+
+  # Each step kind that acts through an `AshA2ui.Manifest` anchor, and the anchor
+  # kind it names. `back` names one only when it goes back in the browser.
+  @anchored %{
+    primary_action: :primary_action,
+    reveal: :reveal,
+    select_card: :card,
+    tab: :tab,
+    sort: :sort,
+    page: :page,
+    back: :history
+  }
+
+  @doc """
+  The step kinds that act through an `AshA2ui.Manifest` anchor, each with the
+  anchor kind it names (`AshA2ui.Manifest.anchor_kinds/0`). A `back` names one only
+  when it goes back in the browser (`back to: …, anchor: …`).
+  """
+  @spec anchored_kinds() :: %{atom() => atom()}
+  def anchored_kinds, do: @anchored
+
+  @doc "The HTTP methods `expect request: {:http, method, route}` may name."
+  @spec http_methods() :: [atom()]
+  def http_methods, do: @http_methods
+
   @doc "The span kinds a trace chain may name, as `AshBrowserTests.Trace` matches them."
   @spec trace_kinds() :: [atom()]
   def trace_kinds, do: @trace_kinds
 
   @open %Spark.Dsl.Entity{
     name: :open,
-    describe: "Opens a surface by its id in the host's surface registry.",
-    examples: ["open :users"],
+    describe: """
+    Opens a surface by its id in the app's surface registry. Bindings name the
+    bound records the surface's address takes, for a runner that builds its URL
+    from them.
+    """,
+    examples: ["open :users", "open :item, item: :item"],
     target: Dsl.Open,
-    args: [:surface],
+    args: [:surface, {:optional, :bindings, []}],
     schema: [
-      surface: [type: :atom, required: true, doc: "The surface id."]
+      surface: [type: :atom, required: true, doc: "The surface id."],
+      bindings: [
+        type: :keyword_list,
+        default: [],
+        doc: "Address parameter to the binding whose record fills it."
+      ]
     ]
   }
 
@@ -86,12 +134,23 @@ defmodule AshJourneys.Dsl do
     `AshA2ui.Manifest` id (`"form.create"` or `"form.update"`), and each value is
     cast against the input of the form's Ash action it fills. An edit form edits
     the record the persona last opened with `open_row` on the form's table.
+
+    On an app addressed by a DOM manifest (`AshJourneys.Anchors.Dom`),
+    `fill anchor, with: value` types the value into the input the anchor names.
     """,
-    examples: [~S|fill "form.create", name: "Platform", code: "PLT"|],
+    examples: [
+      ~S|fill "form.create", name: "Platform", code: "PLT"|,
+      ~S|fill "item.title", with: "Renewed"|
+    ],
     target: Dsl.Fill,
     args: [:form, {:optional, :values, []}],
+    transform: {Dsl.Fill, :transform, []},
     schema: [
-      form: [type: :string, required: true, doc: "The form's manifest id."],
+      form: [
+        type: :string,
+        required: true,
+        doc: "The form's manifest id, or the DOM anchor of the input."
+      ],
       values: [
         type: :keyword_list,
         default: [],
@@ -126,11 +185,21 @@ defmodule AshJourneys.Dsl do
 
   @back %Spark.Dsl.Entity{
     name: :back,
-    describe: "Moves a stepped form, by its manifest id, back to its previous step.",
-    examples: [~S|back "form.create"|],
+    describe: """
+    Goes back. `back "form.create"` moves a stepped form, by its manifest id, back
+    to its previous step. `back to: surface, anchor: id` goes back in the browser's
+    history to `surface`, whose table the `:history` anchor `id` of its
+    `AshA2ui.Manifest` names (`"<table>.history"`), and the run proves the page,
+    filters and sort that table had when the persona left it came back with it.
+    """,
+    examples: [~S|back "form.create"|, ~S|back to: :contracts, anchor: "contracts.history"|],
     target: Dsl.Back,
-    args: [:form],
-    schema: [form: [type: :string, required: true, doc: "The form's manifest id."]]
+    args: [{:optional, :form}],
+    schema: [
+      form: [type: :string, doc: "The stepped form's manifest id."],
+      to: [type: :atom, doc: "The surface the browser goes back to."],
+      anchor: [type: :string, doc: "The `:history` anchor on `to`."]
+    ]
   }
 
   @open_row %Spark.Dsl.Entity{
@@ -157,6 +226,160 @@ defmodule AshJourneys.Dsl do
     schema: [
       table: [type: :string, required: true, doc: "The table's manifest id."],
       text: [type: :string, required: true, doc: "The text typed."]
+    ]
+  }
+
+  @primary_action %Spark.Dsl.Entity{
+    name: :primary_action,
+    describe: """
+    Clicks the primary action on the row of a bound record. The anchor is a
+    `:primary_action` anchor of the `AshA2ui.Manifest` of the surface the persona
+    is on (`"<table>.primary_action"`); the run proves the click landed on the
+    record.
+    """,
+    examples: [~S|primary_action "contracts.primary_action", on: :lease|],
+    target: Dsl.PrimaryAction,
+    args: [:anchor],
+    schema: [
+      anchor: [type: :string, required: true, doc: "The `:primary_action` anchor's id."],
+      on: [type: :atom, required: true, doc: "The binding whose row it opens."]
+    ]
+  }
+
+  @reveal %Spark.Dsl.Entity{
+    name: :reveal,
+    describe: """
+    Reveals the values behind a "+N more" tag on the row of a bound record. The
+    anchor is a `:reveal` anchor of the surface's manifest
+    (`"<table>.reveal.<column>"`); the run proves the revealed list is the row's.
+    """,
+    examples: [~S|reveal "contracts.reveal.property_name", on: :lease|],
+    target: Dsl.Reveal,
+    args: [:anchor],
+    schema: [
+      anchor: [type: :string, required: true, doc: "The `:reveal` anchor's id."],
+      on: [type: :atom, required: true, doc: "The binding whose row it reveals."]
+    ]
+  }
+
+  @select_card %Spark.Dsl.Entity{
+    name: :select_card,
+    describe: """
+    Selects a summary card the page draws over a table. The anchor is a `:card`
+    anchor of the surface's manifest (`"<table>.card.<card>"`); the run proves the
+    table's filters became the card's.
+    """,
+    examples: [~S|select_card "contracts.card.expiring_soon"|],
+    target: Dsl.SelectCard,
+    args: [:anchor],
+    schema: [anchor: [type: :string, required: true, doc: "The `:card` anchor's id."]]
+  }
+
+  @tab %Spark.Dsl.Entity{
+    name: :tab,
+    describe: """
+    Selects a tab the page draws for one of a table's presets. The anchor is a
+    `:tab` anchor of the surface's manifest (`"<table>.tab.<preset>"`); the run
+    proves the table's preset became the tab's.
+    """,
+    examples: [~S|tab "contracts.tab.archived"|],
+    target: Dsl.Tab,
+    args: [:anchor],
+    schema: [anchor: [type: :string, required: true, doc: "The `:tab` anchor's id."]]
+  }
+
+  @sort %Spark.Dsl.Entity{
+    name: :sort,
+    describe: """
+    Sorts a table by a header, clicking it until the table sorts by the header's
+    field in `direction`. The anchor is a `:sort` anchor of the surface's manifest
+    (`"<table>.sort.<column>"`).
+    """,
+    examples: [~S|sort "contracts.sort.name", :desc|],
+    target: Dsl.Sort,
+    args: [:anchor, :direction],
+    schema: [
+      anchor: [type: :string, required: true, doc: "The `:sort` anchor's id."],
+      direction: [type: {:in, [:asc, :desc]}, required: true, doc: "`:asc` or `:desc`."]
+    ]
+  }
+
+  @page %Spark.Dsl.Entity{
+    name: :page,
+    describe: """
+    Turns a table's page to the `:next` or the `:previous` one. The anchor is a
+    `:page` anchor of the surface's manifest (`"<table>.page"`); the run proves the
+    page number moved by one. A turn past the last page, or before the first,
+    fails.
+    """,
+    examples: [~S|page "contracts.page", :next|],
+    target: Dsl.Page,
+    args: [:anchor, :to],
+    schema: [
+      anchor: [type: :string, required: true, doc: "The `:page` anchor's id."],
+      to: [type: {:in, [:next, :previous]}, required: true, doc: "`:next` or `:previous`."]
+    ]
+  }
+
+  @click %Spark.Dsl.Entity{
+    name: :click,
+    describe: """
+    Clicks an anchor of the app's DOM manifest (`AshJourneys.Anchors.Dom`), by its
+    id. An anchor is a test id, or a role and a translation key; never a CSS
+    selector.
+    """,
+    examples: [~S|click "items.save"|],
+    target: Dsl.Click,
+    args: [:anchor],
+    schema: [
+      anchor: [
+        type: :string,
+        required: true,
+        doc: "The DOM anchor's id, or its scoped name (`scope/id`)."
+      ]
+    ]
+  }
+
+  @select %Spark.Dsl.Entity{
+    name: :select,
+    describe: """
+    Chooses an option, by its value or label, of the select a DOM anchor names
+    (`AshJourneys.Anchors.Dom`).
+    """,
+    examples: [~S|select "item.status", option: "done"|],
+    target: Dsl.Select,
+    args: [:anchor],
+    schema: [
+      anchor: [
+        type: :string,
+        required: true,
+        doc: "The DOM anchor's id, or its scoped name (`scope/id`)."
+      ],
+      option: [type: :string, required: true, doc: "The option's value or label."]
+    ]
+  }
+
+  @await %Spark.Dsl.Entity{
+    name: :await,
+    describe: """
+    Waits until the host's `AshJourneys.Probe` says the record bound to `binding`
+    is visible as `kind` to the app the step walks, for at most `within`
+    milliseconds. The wait is measured. Running out of time errors the step,
+    saying where the record stalled; it never passes.
+    """,
+    examples: ["await visible: {:item, :item}, within: 5_000"],
+    target: Dsl.Await,
+    schema: [
+      visible: [
+        type: {:tuple, [:atom, :atom]},
+        required: true,
+        doc: "`{kind, binding}`: what the probe checks, and the bound record."
+      ],
+      within: [
+        type: :pos_integer,
+        required: true,
+        doc: "The most milliseconds the step waits."
+      ]
     ]
   }
 
@@ -213,13 +436,23 @@ defmodule AshJourneys.Dsl do
     fields of a form or a section. `task` names a BPMN user task by its process key
     and task id, and whether the instance whose subject is the record bound to
     `subject` is waiting at it or has completed it.
+
+    `request` names requests the step must have made: a GraphQL operation by name
+    and type, or an HTTP method and route (ids written as `:id`). On an app
+    addressed by a DOM manifest, `text` names anchors and the text each shows, and
+    `row` an anchor naming rows, the bound record whose row is shown (`on:`) and
+    the texts that row shows (`text:`).
     """,
     examples: [
       "expect trace: [:handle_event, {:ash_action, :deactivate}], one_correlation: true, audit: true",
       "expect record: {:leaver, lifecycle_status: :inactive}",
       "expect lands_on: :sign_in",
       ~S|expect shows: [{:section, "all"}, {:field, "form.update", :name}]|,
-      ~S|expect task: {"accounts.offboard", "Review", :waiting}, subject: :leaver|
+      ~S|expect task: {"accounts.offboard", "Review", :waiting}, subject: :leaver|,
+      ~S|expect request: {:graphql, "UpdateItem", :mutation}|,
+      ~S|expect request: {:http, :patch, "/api/items/:id"}|,
+      ~S|expect text: {"item.title", "Renewed"}|,
+      ~S|expect row: {"items.row", on: :item, text: ["Renewed"]}|
     ],
     target: Dsl.Expect,
     schema: [
@@ -262,6 +495,27 @@ defmodule AshJourneys.Dsl do
       subject: [
         type: :atom,
         doc: "The binding whose record is the subject of the process instance `task` names."
+      ],
+      request: [
+        type:
+          {:wrap_list,
+           {:or,
+            [
+              {:tuple, [{:in, [:graphql]}, :string, {:in, [:query, :mutation, :subscription]}]},
+              {:tuple, [{:in, [:http]}, {:in, @http_methods}, :string]}
+            ]}},
+        default: [],
+        doc:
+          "`{:graphql, operation_name, :query | :mutation | :subscription}` or `{:http, method, route}`."
+      ],
+      text: [
+        type: {:wrap_list, {:tuple, [:string, :string]}},
+        default: [],
+        doc: "`{anchor, text}`: the DOM anchor shows the text."
+      ],
+      row: [
+        type: {:tuple, [:string, :keyword_list]},
+        doc: "`{anchor, on: binding, text: [text]}`: the bound record's row, and what it shows."
       ]
     ]
   }
@@ -325,6 +579,15 @@ defmodule AshJourneys.Dsl do
         @submit,
         @open_row,
         @search,
+        @primary_action,
+        @reveal,
+        @select_card,
+        @tab,
+        @sort,
+        @page,
+        @click,
+        @select,
+        @await,
         @figure,
         @expect
       ],
@@ -333,9 +596,14 @@ defmodule AshJourneys.Dsl do
     schema: [
       name: [type: :atom, required: true, doc: "The step's name, unique in the journey."],
       as: [
-        type: {:or, [:atom, {:keyword_list, [as: [type: :atom, required: true]]}]},
+        type: {:or, [:atom, :keyword_list]},
         required: true,
         doc: "The persona taking the step."
+      ],
+      in: [
+        type: :atom,
+        doc:
+          "The app the step walks (`use AshJourneys.Journeys, apps: …`); the default app when omitted."
       ]
     ]
   }
@@ -405,10 +673,21 @@ defmodule AshJourneys.Dsl do
     schema: [
       name: [type: :atom, required: true, doc: "The journey's id."],
       version: [type: :pos_integer, required: true, doc: "Bumped when the claim changes."],
+      purpose: [
+        type: {:wrap_list, :atom},
+        default: [:docs],
+        doc: """
+        What the journey is for: `:docs`, `:acceptance` and/or `:regression`
+        (`AshJourneys.Purpose`). Only a journey whose purposes include `:docs` needs a
+        `kind` and narration, and is approved and published.
+        """
+      ],
       kind: [
         type: {:in, [:tutorial, :how_to]},
-        required: true,
-        doc: "The Diátaxis kind of page it becomes."
+        doc: """
+        The Diátaxis kind of page it becomes. Required when its purposes include
+        `:docs`.
+        """
       ],
       title: [type: :string, required: true, doc: "The msgid of its title."],
       goal: [type: :string, required: true, doc: "The msgid of what the persona achieves."],
@@ -422,6 +701,17 @@ defmodule AshJourneys.Dsl do
         type: :keyword_list,
         default: [],
         doc: "Opaque, JSON-shaped data for the host. This package never reads it."
+      ],
+      pending: [
+        type: :string,
+        doc: """
+        Why the journey cannot run yet (`pending "needs archived records in the
+        world"`): a non-blank reason. A pending journey is compiled and verified, but
+        each reference the host does not declare yet is collected as one of its
+        blockers (`AshJourneys.Info.blockers/2`) instead of failing; once none is
+        left, verification fails until `pending` is removed. It is never run,
+        approved or published (`AshJourneys.Pending`).
+        """
       ]
     ]
   }
@@ -435,6 +725,7 @@ defmodule AshJourneys.Dsl do
 
   use Spark.Dsl.Extension,
     sections: [@journeys],
+    transformers: [AshJourneys.Transformers.ResolveApps],
     verifiers: [
       AshJourneys.Verifiers.VerifyHosts,
       AshJourneys.Verifiers.VerifyJourney,

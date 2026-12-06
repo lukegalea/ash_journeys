@@ -29,6 +29,10 @@ defmodule AshJourneys.JourneyGuide do
       or act on the surface (`AshJourneys.Index.for_surface/2`).
     * `:get`, arguments `id` and `locale`: one journey, or none.
 
+  A journey whose purposes do not include `:docs` (`AshJourneys.Purpose`) is never a
+  guide: `:read` and `:for_surface` leave it out, and `:get` of it fails, with the
+  reason.
+
   The journeys are those `config :ash_journeys, journeys: [...]` names
   (`AshJourneys.Lock.declared/0`), proven by the lock under the project root:
   `config :ash_journeys, root: :my_app` reads `priv/journeys/` from the
