@@ -101,11 +101,16 @@ defmodule AshJourneys.AnchorProvider do
 
   @typedoc """
   How a runner finds an anchor on a page: by test id, or by ARIA role and the
-  accessible name it has in a locale.
+  accessible name it has in a locale. A row anchor adds `key_attribute`, the
+  attribute each row holds its record's key in.
   """
   @type locator ::
-          %{testid: String.t()}
-          | %{role: String.t(), name: String.t() | nil}
+          %{required(:testid) => String.t(), optional(:key_attribute) => String.t()}
+          | %{
+              required(:role) => String.t(),
+              required(:name) => String.t(),
+              optional(:key_attribute) => String.t()
+            }
 
   @doc """
   The provider's state, built from `opts` while journey module `context.module`

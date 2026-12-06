@@ -25,8 +25,16 @@ defmodule AshJourneys.Dsl do
       `AshJourneys.ProcessRegistry` gives, compiled by ash_bpmn: the process
       exists and the task is one of its user tasks.
 
+  Those checks are the A2UI provider's (`AshJourneys.Anchors.A2ui`). A module that
+  walks more than one app (`use AshJourneys.Journeys, apps: …`) checks each step
+  on its app (`in:`) with that app's provider: `AshJourneys.Anchors.Dom` checks the
+  anchors `click`, `fill … with:`, `select`, `expect text:` and `expect row:` name
+  against the app's DOM manifest, and a step kind an app does not support is an
+  error.
+
   They also check the journey on its own terms: personas, bound records, narration,
-  placeholders and masks (`AshJourneys.Verifiers.VerifyJourney`).
+  placeholders and masks, `await` and `expect request:`
+  (`AshJourneys.Verifiers.VerifyJourney`).
 
   Verification errors carry the location of the declaration they are about. Like
   every Spark verifier, they are reported when the module is verified and fail

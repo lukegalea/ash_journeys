@@ -7,6 +7,8 @@ defmodule AshJourneys.Test.JourneySource do
   @doc """
   The source of a journeys module named `module` holding `journeys`; `gettext:` names
   its Gettext backend, and `surfaces:`, `processes:` and `world:` replace the hosts.
+  `apps:` replaces the `surfaces:` line with its source (`apps: …`, and any other
+  option, such as `default_app:` or `probe:`).
   """
   @spec module(module(), String.t(), keyword()) :: String.t()
   def module(module, journeys, opts \\ []) do
@@ -15,10 +17,16 @@ defmodule AshJourneys.Test.JourneySource do
     world = Keyword.get(opts, :world, "AshJourneys.Test.World")
     gettext = if backend = opts[:gettext], do: ",\n    gettext: #{inspect(backend)}", else: ""
 
+    surfaces =
+      case opts[:apps] do
+        nil -> "surfaces: #{surfaces}"
+        apps -> String.trim_trailing(apps)
+      end
+
     """
     defmodule #{inspect(module)} do
       use AshJourneys.Journeys,
-        surfaces: #{surfaces},
+        #{surfaces},
         personas: AshJourneys.Test.Personas,
         world: #{world},
         processes: #{processes}#{gettext}

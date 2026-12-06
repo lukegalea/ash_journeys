@@ -286,6 +286,89 @@ pending has no `"pending"`, so its hash is what it was before `pending` existed.
 evidence ever names a pending hash, and removing `pending` gives the hash a run
 must then prove.
 
+## More than one app
+
+A journey can walk more than one application in one browser context: an A2UI
+app and a second app whose pages are plain DOM, say. `apps:` names each app,
+the registry of its surfaces and its anchor provider (`AshJourneys.AnchorProvider`),
+and a step says which app it walks with `in:`:
+
+```elixir
+use AshJourneys.Journeys,
+  apps: [
+    main: [surfaces: MyApp.Journeys.Surfaces],
+    second: [
+      surfaces: MyApp.Journeys.SecondSurfaces,
+      anchors: {AshJourneys.Anchors.Dom,
+                manifest: "priv/journeys/second_anchors.json",
+                translate: {MyApp.Journeys.SecondNames, :name}}
+    ]
+  ],
+  default_app: :main,
+  personas: MyApp.Journeys.Personas,
+  world: MyApp.Journeys.World,
+  probe: MyApp.Journeys.Probe
+
+journey :an_edit_in_the_second_app_is_seen_in_the_main_one do
+  version 1
+  purpose [:acceptance]
+  ...
+  persona :admin, :tenant_admin
+  world bind: [item: {:item, :lamp}]
+
+  step :edit, as: :admin, in: :second do
+    open :item, item: :item
+    fill "item.title", with: "Renewed"
+    select "item.status", option: "done"
+    click "item.save"
+    expect request: {:graphql, "UpdateItem", :mutation},
+           text: {"item.title", "Renewed"}
+  end
+
+  step :seen, as: :admin do
+    await visible: {:item, :item}, within: 5_000
+    open :items
+    expect lands_on: :items
+  end
+end
+```
+
+- **Apps.** An app's `anchors` defaults to `AshJourneys.Anchors.A2ui`, which holds
+  every check journeys made before apps existed. `surfaces: registry` is one app
+  with that provider. A step walks the default app unless it says `in:`; the IR
+  records `"app"` only for a step on another app, so every journey on one app
+  keeps its hash.
+- **Step kinds per app.** Each provider lists the step kinds its app supports. A
+  `click` on an A2UI app, or a `row_action` on a DOM app, fails compilation,
+  naming the app and the kinds it has.
+- **DOM anchors are ids, never selectors.** `AshJourneys.Anchors.Dom` reads a JSON
+  manifest when the module compiles (an external resource, so editing it
+  recompiles the module). Its schema is `priv/schemas/dom-anchors.schema.json`. An
+  anchor is a `data-testid`, or an ARIA role and a translation key whose
+  accessible name the provider resolves per locale (`translate:` or `gettext:`,
+  else the manifest's `names`), so a French run walks the same journey. `click`,
+  `fill … with:`, `select … option:`, `expect text:` and `expect row:` name
+  anchors; a CSS selector is a compile error, even in a pending journey, and an
+  anchor the manifest does not declare is one of a pending journey's blockers.
+- **`await`** is a bounded wait for a cause, not for the screen: the host's
+  `AshJourneys.Probe` says whether the bound record is visible to the step's app
+  yet, and `AshJourneys.Probe.await/7` asks it until it is, or `within`
+  milliseconds pass. The wait is recorded as a measurement. A timeout errors the
+  step, naming where the record stalled; it is never a pass.
+- **`expect request:`** names a request the step must have made: a GraphQL
+  operation by name and type, or an HTTP method and route with ids as `:id`. A
+  runner records the requests each step made to an app's API (method, route or
+  operation, status, timing) in the step's `requests`, and approval asks that
+  every expected one was recorded.
+- **Sign-in per app.** A persona has one browser context across every app. A
+  runner calls the optional `c:AshJourneys.Persona.sign_in/3` once per app the
+  persona's steps walk; the accounts it signs in to are provisioned with the
+  seeded world, once, not per run.
+
+Projections that read A2UI manifests (the start-of-run check, tours, the in-app
+help index) read only the steps on apps drawn with A2UI, and a pending journey
+on any app is never run, approved or published.
+
 ## Runs, approval and the lock
 
 A runner (`ash_browser_tests`) walks a journey and writes a candidate for each
