@@ -13,7 +13,10 @@ defmodule AshJourneys.MixProject do
       deps: deps(),
       description:
         "Declarative user journeys for Ash: one declaration, proven by runs, published as docs.",
-      package: [licenses: ["MIT"], files: ~w(lib mix.exs README.md usage-rules.md LICENSE)],
+      package: [
+        licenses: ["MIT"],
+        files: ~w(lib priv mix.exs README.md CHANGELOG.md usage-rules.md LICENSE)
+      ],
       docs: [main: "readme", extras: ["README.md"]]
     ]
   end

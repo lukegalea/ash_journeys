@@ -50,6 +50,9 @@ defmodule AshJourneys.Manifest do
       is evidence (`AshJourneys.RunEvidence`).
     * `stack`: the stack (region) of the deployment the run ran against, as the
       host names it.
+    * `har`: the run's requests as a redacted HAR file beside the manifest,
+      `%{file:, sha256:}`: its file name and the SHA-256 of its bytes. A runner
+      writes it only when asked to.
 
   A step adds `snapshot`, `interactions`, `expectations` and `audit`, and a
   figure adds `a11y` (`AshJourneys.Manifest.Step`, `AshJourneys.Manifest.Figure`).
@@ -73,6 +76,7 @@ defmodule AshJourneys.Manifest do
   @environments [:test, :staging, :operated]
   @statuses [:passed, :failed, :errored]
   @capture_kinds ~w(a11y audit data_model expectations interactions url)
+  @expectation_types ~w(expect shows task text row request)
 
   defstruct [
     :run_id,
@@ -89,6 +93,7 @@ defmodule AshJourneys.Manifest do
     :capture,
     :tree,
     :stack,
+    :har,
     format: @format,
     framing: %{},
     retries: 0,
@@ -119,7 +124,8 @@ defmodule AshJourneys.Manifest do
           finished_at: DateTime.t() | nil,
           capture: [String.t()] | nil,
           tree: tree() | nil,
-          stack: String.t() | nil
+          stack: String.t() | nil,
+          har: %{file: String.t(), sha256: String.t()} | nil
         }
 
   @typedoc "The source tree a run ran from (see the moduledoc)."
@@ -165,6 +171,7 @@ defmodule AshJourneys.Manifest do
     |> put_set("capture", manifest.capture)
     |> put_set("tree", stringify(manifest.tree))
     |> put_set("stack", manifest.stack)
+    |> put_set("har", stringify(manifest.har))
   end
 
   defp put_set(json, _key, nil), do: json
@@ -186,6 +193,8 @@ defmodule AshJourneys.Manifest do
     |> put_set("interactions", step.interactions)
     |> put_set("expectations", step.expectations)
     |> put_set("audit", step.audit)
+    |> then(&if(step.awaits == [], do: &1, else: Map.put(&1, "awaits", step.awaits)))
+    |> then(&if(step.requests == [], do: &1, else: Map.put(&1, "requests", step.requests)))
   end
 
   defp step_fields(%Step{} = step) do
@@ -264,7 +273,7 @@ defmodule AshJourneys.Manifest do
   end
 
   @known ~w(format run_id commit journey version declaration_hash locale environment browser
-            framing retries texts status steps started_at finished_at capture tree stack)
+            framing retries texts status steps started_at finished_at capture tree stack har)
 
   @doc "Checks JSON data and builds the manifest it describes."
   @spec from_json(term()) :: {:ok, t()} | {:error, [String.t()]}
@@ -299,7 +308,8 @@ defmodule AshJourneys.Manifest do
       finished_at: optional(map, "finished_at", nil, &time/2, path),
       capture: optional(map, "capture", nil, &capture/2, path),
       tree: optional(map, "tree", nil, Json.object(&tree/2), path),
-      stack: optional(map, "stack", nil, Json.string(), path)
+      stack: optional(map, "stack", nil, Json.string(), path),
+      har: optional(map, "har", nil, Json.object(&har/2), path)
     ]
 
     problems =
@@ -444,7 +454,8 @@ defmodule AshJourneys.Manifest do
     )
   end
 
-  @optional_step_keys ~w(bound tasks shown tour_checked snapshot interactions expectations audit)
+  @optional_step_keys ~w(bound tasks shown tour_checked snapshot interactions expectations audit
+                         awaits requests)
 
   # `bound`, `tasks`, `shown` and `tour_checked` are optional: a step that binds
   # nothing, expects no task, or expects nothing shown, and a run that does not
@@ -472,8 +483,16 @@ defmodule AshJourneys.Manifest do
 
     {audit, audit_problems} = optional(map, "audit", nil, Json.list(Json.object(&audit/2)), path)
 
+    {awaits, await_problems} =
+      optional(map, "awaits", [], Json.list(Json.object(&await/2)), path)
+
+    {requests, request_problems} =
+      optional(map, "requests", [], Json.list(Json.object(&request/2)), path)
+
     optional_problems =
-      bound_problems ++
+      await_problems ++
+        request_problems ++
+        bound_problems ++
         task_problems ++
         shown_problems ++
         tour_problems ++
@@ -494,7 +513,9 @@ defmodule AshJourneys.Manifest do
              bound: bound,
              tasks: tasks,
              shown: shown,
-             tour_checked: tour_checked
+             tour_checked: tour_checked,
+             awaits: awaits,
+             requests: requests
            })
          ), []}
 
@@ -558,11 +579,67 @@ defmodule AshJourneys.Manifest do
     )
   end
 
+  @doc "The IR node types a step's `expectations` record."
+  @spec expectation_types() :: [String.t()]
+  def expectation_types, do: @expectation_types
+
+  # An `await` as the run measured it (`AshJourneys.Probe.await/7`).
+  defp await(map, path) do
+    plain(map, path, ~w(node kind binding app status within waited_ms attempts stalled_at reason),
+      required: %{
+        "node" => Json.integer(0),
+        "kind" => Json.string(),
+        "binding" => Json.string(),
+        "app" => Json.string(),
+        "status" => Json.check(&(&1 in ~w(visible timeout error)), "visible, timeout or error"),
+        "within" => Json.integer(1),
+        "waited_ms" => Json.integer(0),
+        "attempts" => Json.integer(1)
+      },
+      optional: %{"stalled_at" => Json.string(), "reason" => Json.string()}
+    )
+  end
+
+  # A request the step made, as the runner captured it: from the browser's network
+  # events (`"network"`) or from the page's own record of its requests (`"page"`).
+  defp request(map, path) do
+    plain(
+      map,
+      path,
+      ~w(app method route operation operation_type status duration_ms source node),
+      required: %{
+        "app" => Json.string(),
+        "method" => Json.string(),
+        "route" => Json.string(),
+        "source" => Json.check(&(&1 in ~w(network page)), "network or page")
+      },
+      optional: %{
+        "operation" => Json.string(),
+        "operation_type" =>
+          Json.check(&(&1 in ~w(query mutation subscription)), "query, mutation or subscription"),
+        "status" => Json.integer(0),
+        "duration_ms" => Json.check(&(is_number(&1) and &1 >= 0), "a non-negative number"),
+        "node" => Json.integer(0)
+      }
+    )
+  end
+
+  defp har(map, path) do
+    record(map, path, %{}, ~w(file sha256),
+      file: Json.check(&(is_binary(&1) and Path.basename(&1) == &1 and &1 != ""), "a file name"),
+      sha256: Json.digest()
+    )
+  end
+
   defp expectation(map, path) do
     plain(map, path, ~w(node type status),
       required: %{
         "node" => Json.integer(0),
-        "type" => Json.check(&(&1 in ~w(expect shows task)), "expect, shows or task"),
+        "type" =>
+          Json.check(
+            &(&1 in @expectation_types),
+            Enum.join(@expectation_types, ", ")
+          ),
         "status" => Json.check(&(&1 in ~w(passed failed not_run)), "passed, failed or not_run")
       },
       optional: %{}

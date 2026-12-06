@@ -19,11 +19,17 @@ defmodule AshJourneys.Pending do
     * a row action, table, form, section, field of a form or section, step of a
       stepped form, table primary action, or anchor id that is not in the
       `AshA2ui.Manifest` the surface declares;
+    * an anchor id that is not in the DOM manifest of an app addressed by
+      `AshJourneys.Anchors.Dom`, and a surface that app's registry does not have;
     * a world binding the world cannot supply, when the world says which it can
       (`c:AshJourneys.World.supplies?/1`).
 
+  A blocker on a step that walks an app other than the module's default app names
+  that app as `app`.
+
   Everything else fails exactly as it does for a journey that is not pending: an
-  unknown step kind, a misspelt persona or binding, a malformed option, missing
+  unknown step kind, a step kind its app does not support, a CSS selector where an
+  anchor id belongs, a misspelt persona or binding, a malformed option, missing
   narration, an anchor of another kind than the step needs, a `fill` value that does
   not cast, a trace naming an action the resource does not have, a process task.
 
@@ -46,14 +52,16 @@ defmodule AshJourneys.Pending do
   `:primary_action`, `:anchor` or `:binding`), `id` names it as the journey
   does, `surface` is the surface it was looked for on (`nil` for a surface or a
   binding), `step` is the step that names it (`nil` for a binding), and `message`
-  is the error the journey would fail with were it not pending.
+  is the error the journey would fail with were it not pending. `app` is there
+  only for a step on an app other than the default one.
   """
   @type blocker :: %{
-          kind: atom(),
-          id: term(),
-          surface: atom() | nil,
-          step: atom() | nil,
-          message: String.t()
+          required(:kind) => atom(),
+          required(:id) => term(),
+          required(:surface) => atom() | nil,
+          required(:step) => atom() | nil,
+          required(:message) => String.t(),
+          optional(:app) => atom()
         }
 
   @doc "The pending reason of the journey whose IR is `ir`, or `nil` when it is not pending."

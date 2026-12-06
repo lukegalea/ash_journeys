@@ -53,9 +53,48 @@ defmodule AshJourneys.Info do
     )
   end
 
-  @doc "The module's `AshJourneys.SurfaceRegistry` (its `surfaces:` option)."
+  @doc "The module's `AshJourneys.SurfaceRegistry` (its `surfaces:` option, or its default app's)."
   @spec surface_registry(module()) :: module()
   def surface_registry(module), do: Spark.Dsl.Extension.get_persisted(module, :surfaces)
+
+  @doc "The `AshJourneys.SurfaceRegistry` of the module's app `app`."
+  @spec surface_registry(module(), atom() | nil) :: module()
+  def surface_registry(module, nil), do: surface_registry(module)
+  def surface_registry(module, app), do: app!(module, app).surfaces
+
+  @doc """
+  The apps the module walks (`AshJourneys.App`), by name. A module that gives
+  `surfaces:` has one, named `AshJourneys.Journeys.single_app/0`.
+  """
+  @spec apps(module()) :: %{atom() => AshJourneys.App.t()}
+  def apps(module), do: Spark.Dsl.Extension.get_persisted(module, :apps, %{})
+
+  @doc "The module's app `app`, or `nil`."
+  @spec app(module(), atom()) :: AshJourneys.App.t() | nil
+  def app(module, app), do: Map.get(apps(module), app)
+
+  @doc "The module's app `app`. Raises `ArgumentError` when it has none."
+  @spec app!(module(), atom()) :: AshJourneys.App.t()
+  def app!(module, app) do
+    app(module, app) ||
+      raise ArgumentError, "#{inspect(module)} walks no app #{inspect(app)}"
+  end
+
+  @doc "The app a step walks when it names none (its `default_app:` option, or its first app)."
+  @spec default_app(module()) :: atom()
+  def default_app(module), do: Spark.Dsl.Extension.get_persisted(module, :default_app)
+
+  @doc """
+  The app a step's IR (`AshJourneys.Ir`) walks: its `"app"`, or the module's
+  default app.
+  """
+  @spec step_app(module(), map()) :: atom()
+  def step_app(_module, %{"app" => app}) when is_binary(app), do: String.to_existing_atom(app)
+  def step_app(module, %{}), do: default_app(module)
+
+  @doc "The module's `AshJourneys.Probe` (its `probe:` option), or `nil`."
+  @spec probe(module()) :: module() | nil
+  def probe(module), do: Spark.Dsl.Extension.get_persisted(module, :probe)
 
   @doc "The module's `AshJourneys.Persona` (its `personas:` option)."
   @spec persona_module(module()) :: module()

@@ -187,7 +187,6 @@ defmodule AshJourneys.Export do
 
   defp markdown(%{module: module, ir: ir, hash: hash}, locale, entry, opts) do
     backend = Info.gettext(module)
-    registry = Info.surface_registry(module)
     ref = Keyword.get(opts, :figures_ref, "../figures")
     manifest_opts = Keyword.get(opts, :manifest_opts, [])
     gettext_locale = Info.gettext_locale(module, locale)
@@ -198,6 +197,8 @@ defmodule AshJourneys.Export do
          {:ok, outcome} <- t.(ir["outcome"], %{}),
          {:ok, steps} <-
            collect(Enum.with_index(ir["steps"], 1), fn {step, number} ->
+             registry = Info.surface_registry(module, Info.step_app(module, step))
+
              step(
                step,
                number,

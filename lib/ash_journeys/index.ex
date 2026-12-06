@@ -306,7 +306,10 @@ defmodule AshJourneys.Index do
 
   defp surface_ref(_item), do: nil
 
-  defp body(ir), do: for(step <- ir["steps"], item <- step["body"], do: item)
+  # What the journey does on the default app, whose surfaces the index names; steps
+  # on another app (`"app"`) are on that app's surfaces.
+  defp body(ir),
+    do: for(step <- ir["steps"], not Map.has_key?(step, "app"), item <- step["body"], do: item)
 
   @doc """
   Whether `journey` is proven in `locale` under the project root `root`, by the

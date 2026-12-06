@@ -139,6 +139,43 @@ defmodule AshJourneys.Ir do
   no evidence ever names a pending hash, and removing `pending` gives the hash of
   the journey as it now declares itself, which is what a run must then prove.
 
+  ## Apps
+
+  A module may walk more than one app (`use AshJourneys.Journeys, apps: …`). A
+  step records the app it walks as `"app"` only when it is not the module's
+  default app, so a journey on one app has the IR, and the hash, it had before
+  apps existed. Each persona is on one surface per app: a step's `surface` is the
+  one its persona is on in the step's app.
+
+      %{"name" => "edit", "as" => "admin", "app" => "second", "surface" => "item", …}
+
+  An `open` that names bindings for the surface's address records them:
+
+      %{"type" => "open", "surface" => "item", "bindings" => %{"item" => "item"}}
+
+  Steps on an app addressed by a DOM manifest (`AshJourneys.Anchors.Dom`) name its
+  anchors:
+
+      %{"type" => "click", "anchor" => "items.save", "surface" => "item"}
+      %{"type" => "fill", "anchor" => "item.title", "with" => "Renewed", "surface" => "item"}
+      %{"type" => "select", "anchor" => "item.status", "option" => "done", "surface" => "item"}
+
+  An `await` is a node of its own on any app:
+
+      %{"type" => "await", "kind" => "item", "binding" => "item", "within" => 5000}
+
+  An `expect` with `text:`, `row:` or `request:` adds nodes after the expect node,
+  and after its `shows` and `task` nodes, in that order: one `text` node per
+  anchor, one `row` node, and one `request` node per request.
+
+      %{"type" => "text", "anchor" => "item.title", "text" => "Renewed", "surface" => "item"}
+      %{"type" => "row", "anchor" => "items.row", "on" => "item", "text" => ["Renewed"],
+        "surface" => "items"}
+      %{"type" => "request", "protocol" => "graphql", "operation" => "UpdateItem",
+        "operation_type" => "mutation"}
+      %{"type" => "request", "protocol" => "http", "method" => "PATCH",
+        "route" => "/api/items/:id"}
+
   ## Process tasks
 
   An `expect` with `task:` adds a `task` node after the expect node (and after its
@@ -149,7 +186,9 @@ defmodule AshJourneys.Ir do
   """
 
   alias AshJourneys.Dsl.{
+    Await,
     Back,
+    Click,
     Expect,
     Fill,
     Figure,
@@ -164,6 +203,7 @@ defmodule AshJourneys.Ir do
     RowAction,
     Say,
     Search,
+    Select,
     SelectCard,
     Sort,
     Step,
@@ -222,13 +262,14 @@ defmodule AshJourneys.Ir do
   def hash(ir), do: :crypto.hash(:sha256, canonical_json(ir)) |> Base.encode16(case: :lower)
 
   @doc """
-  Each step of a journey with the surface its persona is on when it acts (see the
-  moduledoc), or `nil` when the persona has opened none.
+  Each step of a journey with the surface its persona is on in the step's app when
+  it acts (see the moduledoc), or `nil` when the persona has opened none there.
   """
   @spec step_surfaces(Journey.t()) :: [{Step.t(), atom() | nil}]
   def step_surfaces(%Journey{steps: steps}) do
     {pairs, _on} =
       Enum.map_reduce(steps, %{}, fn %Step{as: persona, body: body} = step, on ->
+        persona = {persona, step.app}
         opened = for %Open{surface: surface} <- body, do: surface
 
         landed =
@@ -308,12 +349,15 @@ defmodule AshJourneys.Ir do
       "body" => Enum.flat_map(step.body, &body(&1, surface)),
       "narration" => Enum.map(step.narration, &narration(&1, surface))
     }
+    |> put_present("app", string(step.app))
   end
 
   # Each body entity is one node, except an `expect` with `shows` or `task`, which
   # are nodes of their own after it (and the only ones when it expects nothing
   # else), so an expect node serializes as it did before either existed.
-  defp body(%Expect{shows: shows, task: task} = expect, on) when shows != [] or task != nil do
+  defp body(%Expect{shows: shows, task: task} = expect, on)
+       when shows != [] or task != nil or expect.text != [] or expect.row != nil or
+              expect.request != [] do
     rest = if expected?(expect), do: [expect_node(expect)], else: []
 
     shown =
@@ -323,7 +367,11 @@ defmodule AshJourneys.Ir do
           %{"type" => "shows", "shows" => Enum.map(shows, &shown/1), "surface" => string(on)}
         ]
 
-    rest ++ shown ++ task_node(expect)
+    rest ++
+      shown ++
+      task_node(expect) ++
+      Enum.map(expect.text, &text_node(&1, on)) ++
+      row_node(expect.row, on) ++ Enum.map(expect.request, &request_node/1)
   end
 
   defp body(entity, on), do: [node(entity, on)]
@@ -331,7 +379,13 @@ defmodule AshJourneys.Ir do
   defp expected?(%Expect{} = e),
     do: e.trace != [] or e.record != nil or e.lands_on != nil or e.one_correlation or e.audit
 
-  defp node(%Open{surface: surface}, _on), do: %{"type" => "open", "surface" => string(surface)}
+  defp node(%Open{surface: surface, bindings: bindings}, _on) do
+    open = %{"type" => "open", "surface" => string(surface)}
+
+    if bindings == [],
+      do: open,
+      else: Map.put(open, "bindings", Map.new(bindings, fn {k, v} -> {string(k), string(v)} end))
+  end
 
   defp node(%RowAction{} = action, on) do
     %{
@@ -342,6 +396,23 @@ defmodule AshJourneys.Ir do
       "surface" => string(on)
     }
   end
+
+  defp node(%Fill{form: nil, anchor: anchor, with: value}, on),
+    do: %{"type" => "fill", "anchor" => anchor, "with" => json(value), "surface" => string(on)}
+
+  defp node(%Click{anchor: anchor}, on),
+    do: %{"type" => "click", "anchor" => anchor, "surface" => string(on)}
+
+  defp node(%Select{anchor: anchor, option: option}, on),
+    do: %{"type" => "select", "anchor" => anchor, "option" => option, "surface" => string(on)}
+
+  defp node(%Await{visible: {kind, binding}, within: within}, _on),
+    do: %{
+      "type" => "await",
+      "kind" => string(kind),
+      "binding" => string(binding),
+      "within" => within
+    }
 
   defp node(%Fill{form: form, values: values}, on),
     do: %{
@@ -443,6 +514,39 @@ defmodule AshJourneys.Ir do
       }
     ]
   end
+
+  defp text_node({anchor, text}, on),
+    do: %{"type" => "text", "anchor" => anchor, "text" => text, "surface" => string(on)}
+
+  defp row_node(nil, _on), do: []
+
+  defp row_node({anchor, opts}, on) do
+    [
+      %{
+        "type" => "row",
+        "anchor" => anchor,
+        "on" => string(Keyword.get(opts, :on)),
+        "text" => List.wrap(Keyword.get(opts, :text, [])),
+        "surface" => string(on)
+      }
+    ]
+  end
+
+  defp request_node({:graphql, operation, type}),
+    do: %{
+      "type" => "request",
+      "protocol" => "graphql",
+      "operation" => operation,
+      "operation_type" => string(type)
+    }
+
+  defp request_node({:http, method, route}),
+    do: %{
+      "type" => "request",
+      "protocol" => "http",
+      "method" => method |> string() |> String.upcase(),
+      "route" => route
+    }
 
   defp shown({:section, id}), do: %{"type" => "section", "section" => id}
 
