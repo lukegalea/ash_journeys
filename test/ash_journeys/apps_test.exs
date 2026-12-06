@@ -576,6 +576,60 @@ defmodule AshJourneys.AppsTest do
       assert problem =~ "requests[0].source"
     end
 
+    test "a request records the trace it was sent with and the server span found for it" do
+      trace = "4bf92f3577b34da6a3ce929d0e0e4736"
+      server = %{"trace_id" => trace, "span_id" => "00f067aa0ba902b7"}
+
+      request = %{
+        "app" => "second",
+        "method" => "POST",
+        "route" => "/graphql",
+        "source" => "network",
+        "trace_id" => trace,
+        "server" => server
+      }
+
+      step = %Step{
+        name: "edit",
+        actor: "admin",
+        status: :passed,
+        cursor: %{from: 0, to: 1},
+        requests: [request]
+      }
+
+      manifest = %Manifest{
+        run_id: "r1",
+        commit: "abc",
+        journey: "edit_in_the_second_app",
+        version: 1,
+        declaration_hash: String.duplicate("a", 64),
+        locale: "en",
+        environment: :test,
+        browser: %{name: "chromium", version: "1", executable: "/bin/chromium"},
+        status: :passed,
+        steps: [step]
+      }
+
+      json = Manifest.to_json(manifest)
+      assert {:ok, read} = Manifest.from_json(json)
+      assert read == manifest
+      assert [%{"server" => ^server, "trace_id" => ^trace}] = hd(read.steps).requests
+
+      at = ["steps", Access.at(0), "requests", Access.at(0)]
+
+      for {key, value, where} <- [
+            {"trace_id", String.duplicate("0", 32), "trace_id"},
+            {"trace_id", "4BF92F3577B34DA6A3CE929D0E0E4736", "trace_id"},
+            {"server", %{"trace_id" => trace}, "server"},
+            {"server", %{"trace_id" => trace, "span_id" => "short"}, "server.span_id"},
+            {"server", Map.put(server, "kind", "server"), "server"}
+          ] do
+        bad = put_in(json, at ++ [key], value)
+        assert {:error, [problem]} = Manifest.from_json(bad), inspect({key, value})
+        assert problem =~ "requests[0].#{where}"
+      end
+    end
+
     test "approval asks for each await and each expected request to be recorded" do
       ir = Info.ir(AppJourneys, :edit_in_the_second_app)
       [_find, edit, _listed, seen] = ir["steps"]

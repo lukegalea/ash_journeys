@@ -49,8 +49,12 @@ defmodule AshJourneys.Manifest.Step do
       "network" | "page"}`, with `"operation"` and `"operation_type"` for a
       GraphQL request, `"status"` and `"duration_ms"` when they were seen, and
       `"node"`, the index in the step's IR `body` of the `expect request` it
-      matched. A route names ids as `:id` and `:uuid`. Recorded only when the
-      step made such a request.
+      matched. A route names ids as `:id` and `:uuid`. `"trace_id"` is the W3C
+      trace id the request carried, when the runner traced it, and `"server"`,
+      `%{"trace_id", "span_id"}`, the span the app's backend recorded for it,
+      when the runner read the app's spans and found one. A request with no
+      `"server"` is evidence that the browser sent it, not that the server
+      handled it. Recorded only when the step made such a request.
 
   A run that captures evidence (the manifest's `capture`) adds, for each step it
   ran; each is `nil`, and not written, otherwise:

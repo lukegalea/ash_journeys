@@ -606,7 +606,7 @@ defmodule AshJourneys.Manifest do
     plain(
       map,
       path,
-      ~w(app method route operation operation_type status duration_ms source node),
+      ~w(app method route operation operation_type status duration_ms source node trace_id server),
       required: %{
         "app" => Json.string(),
         "method" => Json.string(),
@@ -619,10 +619,38 @@ defmodule AshJourneys.Manifest do
           Json.check(&(&1 in ~w(query mutation subscription)), "query, mutation or subscription"),
         "status" => Json.integer(0),
         "duration_ms" => Json.check(&(is_number(&1) and &1 >= 0), "a non-negative number"),
-        "node" => Json.integer(0)
+        "node" => Json.integer(0),
+        "trace_id" => trace_id(),
+        "server" => Json.object(&server_span/2)
       }
     )
   end
+
+  # The server's span for a request, as the runner read it from the app's spans:
+  # its own trace and span ids. The runner records it only once it found the span.
+  defp server_span(map, path) do
+    plain(map, path, ~w(trace_id span_id),
+      required: %{"trace_id" => trace_id(), "span_id" => span_id()},
+      optional: %{}
+    )
+  end
+
+  @trace_id ~r/\A[0-9a-f]{32}\z/
+  @span_id ~r/\A[0-9a-f]{16}\z/
+
+  defp trace_id,
+    do:
+      Json.check(
+        &(is_binary(&1) and &1 =~ @trace_id and &1 != String.duplicate("0", 32)),
+        "a W3C trace id (32 lowercase hex characters, not all zero)"
+      )
+
+  defp span_id,
+    do:
+      Json.check(
+        &(is_binary(&1) and &1 =~ @span_id and &1 != String.duplicate("0", 16)),
+        "a W3C span id (16 lowercase hex characters, not all zero)"
+      )
 
   defp har(map, path) do
     record(map, path, %{}, ~w(file sha256),
