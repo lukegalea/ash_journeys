@@ -350,6 +350,14 @@ end
   `fill … with:`, `select … option:`, `expect text:` and `expect row:` name
   anchors; a CSS selector is a compile error, even in a pending journey, and an
   anchor the manifest does not declare is one of a pending journey's blockers.
+- **Scoped anchors.** A page may repeat a test id, such as a Clear all button in
+  two sections. Format 2 of the manifest gives an anchor a `scope`: the test id of
+  the element it is inside, or a list of them, outermost first. Anchors with
+  different scopes may share an id, and a journey names one by scope and id:
+  `click "items-filters/clear-all"`. A shared id named alone fails compilation,
+  listing the names that tell its anchors apart; it never means the first one.
+  The provider's locator carries the scope, so a runner looks for the anchor only
+  inside it. A format 1 manifest is still read.
 - **`await`** is a bounded wait for a cause, not for the screen: the host's
   `AshJourneys.Probe` says whether the bound record is visible to the step's app
   yet, and `AshJourneys.Probe.await/7` asks it until it is, or `within`

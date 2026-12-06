@@ -34,7 +34,7 @@ defmodule AshJourneys.Anchors.Dom do
   package (`schema_path/0`):
 
       {
-        "format": 1,
+        "format": 2,
         "source": {"generator": "…", "commit": "…"},
         "anchors": [
           {"id": "nav.items", "role": "link", "name_key": "NAV.ITEMS"}
@@ -47,7 +47,11 @@ defmodule AshJourneys.Anchors.Dom do
           ]},
           "items": {"anchors": [
             {"id": "items.row", "testid": "item-row", "steps": ["row"],
-             "key_attribute": "data-key"}
+             "key_attribute": "data-key"},
+            {"id": "clear-all", "testid": "clear-all", "steps": ["click"],
+             "scope": "items-filters"},
+            {"id": "clear-all", "testid": "clear-all", "steps": ["click"],
+             "scope": "items-selection"}
           ]}
         }
       }
@@ -60,12 +64,32 @@ defmodule AshJourneys.Anchors.Dom do
   row of a list, and `key_attribute` the attribute holding its record's key, which
   `expect row: {anchor, on: binding}` matches.
 
+  ## Scopes
+
+  A page may repeat a test id, such as a Clear all button in two sections of
+  one screen. Format 2 of the manifest gives such an anchor a `scope`: the test
+  id of the element it is inside, or a list of them, outermost first. The
+  anchor is then found only inside its scope (`locator/4` returns it as
+  `:scope`), so each of the repeated elements is an anchor of its own. Format 1
+  has no scopes and is still read.
+
+  Anchors with different scopes may share an id. A journey names one by its
+  innermost scopes and its id, joined with `/`: `click "items-filters/clear-all"`,
+  or `"items-page/items-filters/clear-all"` for a longer chain. An id only one
+  anchor of the surface has is named alone, scoped or not. An id several anchors
+  have, named alone, fails compilation and lists the names that tell them apart.
+
+  Anchors that share an id each have a scope, and none's scope is within
+  another's (the same test ids, in order, with others around them): its locator
+  would find the other's element too. A manifest that breaks this is refused.
+
   ## What it checks
 
   Each surface a step opens or lands on is in the app's
   `AshJourneys.SurfaceRegistry`; each anchor a `click`, `fill`, `select`,
   `expect text:` or `expect row:` names is on the step's surface and may be named
-  by that step. Either missing is a blocker of a pending journey
+  by that step. An anchor named alone that several anchors share is an error.
+  Either missing is a blocker of a pending journey
   (`AshJourneys.Pending`). It supports `open`, `click`, `fill`, `select`, `await`,
   a figure of the page, and `expect` of `record`, `lands_on`, `task`, `text`,
   `row` and `request`.
@@ -94,7 +118,7 @@ defmodule AshJourneys.Anchors.Dom do
 
   @uses ~w(click fill select text row)
   @default_uses ~w(click fill select text)
-  @anchor_keys ~w(id testid role name_key names steps key_attribute description sources)
+  @anchor_keys ~w(id testid role name_key names steps key_attribute scope description sources)
   @id ~r/\A[A-Za-z0-9_][A-Za-z0-9_.:-]*\z/
 
   @doc "The path of the manifest's JSON schema in this package."
@@ -134,39 +158,90 @@ defmodule AshJourneys.Anchors.Dom do
 
   @impl true
   def locator(state, surface, id, locale) do
-    case anchor(state, surface, id) do
-      nil ->
-        {:error, "no anchor #{inspect(id)} on surface #{inspect(surface)} in #{state.manifest}"}
+    case resolve(state, surface, id) do
+      {:ok, %{"testid" => testid} = anchor} ->
+        {:ok, %{testid: testid} |> put_key(anchor) |> put_scope(anchor)}
 
-      %{"testid" => testid} = anchor ->
-        {:ok, put_key(%{testid: testid}, anchor)}
-
-      %{"role" => role} = anchor ->
+      {:ok, %{"role" => role} = anchor} ->
         case name(state, anchor, locale) do
-          {:ok, name} -> {:ok, put_key(%{role: role, name: name}, anchor)}
+          {:ok, name} -> {:ok, %{role: role, name: name} |> put_key(anchor) |> put_scope(anchor)}
           {:error, message} -> {:error, message}
         end
+
+      {:error, :none} ->
+        {:error, "no anchor #{inspect(id)} on surface #{inspect(surface)} in #{state.manifest}"}
+
+      {:error, {:ambiguous, names}} ->
+        {:error, ambiguous(id, surface, names, state)}
     end
   end
 
   @doc """
-  The anchor `id` as the manifest declares it (string keys), on `surface` or
-  global, or `nil`.
+  The anchor a journey names `name` on `surface` (its own anchors and the global
+  ones), as the manifest declares it (string keys, with its `scope` as a list),
+  or `nil` when there is none or several. `name` is an anchor id, or a scoped
+  name such as `"items-filters/clear-all"` (see the module doc).
   """
   @spec anchor(map(), atom() | nil, String.t()) :: map() | nil
-  def anchor(state, surface, id) do
-    on_surface = if surface, do: Map.get(state.surfaces, Atom.to_string(surface), %{}), else: %{}
-    Map.get(on_surface, id) || Map.get(state.global, id)
+  def anchor(state, surface, name) do
+    case resolve(state, surface, name) do
+      {:ok, anchor} -> anchor
+      {:error, _none_or_ambiguous} -> nil
+    end
   end
 
   @doc """
-  The ids of the anchors on `surface`, its own and the global ones, sorted.
+  The anchor a journey names `name` on `surface`: `{:ok, anchor}`, or
+  `{:error, :none}`, or `{:error, {:ambiguous, names}}` with the scoped names
+  that tell apart the anchors it could be.
+  """
+  @spec resolve(map(), atom() | nil, String.t()) ::
+          {:ok, map()} | {:error, :none | {:ambiguous, [String.t()]}}
+  def resolve(state, surface, name) do
+    {scope, id} = parse_name(name)
+    candidates = Map.get(on_surface(state, surface), id, []) ++ Map.get(state.global, id, [])
+
+    case Enum.filter(candidates, &(scope == [] or List.ends_with?(&1["scope"], scope))) do
+      [anchor] -> {:ok, anchor}
+      [] -> {:error, :none}
+      several -> {:error, {:ambiguous, several |> Enum.map(&full_name/1) |> Enum.sort()}}
+    end
+  end
+
+  @doc """
+  The names a journey can give the anchors on `surface`, its own and the global
+  ones, sorted: an anchor's id, or its scoped name (`scope/id`) when other
+  anchors share its id.
   """
   @spec anchor_ids(map(), atom() | nil) :: [String.t()]
   def anchor_ids(state, surface) do
-    on_surface = if surface, do: Map.get(state.surfaces, Atom.to_string(surface), %{}), else: %{}
-    (Map.keys(on_surface) ++ Map.keys(state.global)) |> Enum.uniq() |> Enum.sort()
+    state
+    |> on_surface(surface)
+    |> Map.merge(state.global, fn _id, own, global -> own ++ global end)
+    |> Enum.flat_map(fn
+      {id, [_one]} -> [id]
+      {_id, several} -> Enum.map(several, &full_name/1)
+    end)
+    |> Enum.sort()
   end
+
+  defp on_surface(_state, nil), do: %{}
+  defp on_surface(state, surface), do: Map.get(state.surfaces, Atom.to_string(surface), %{})
+
+  defp parse_name(name) do
+    {scope, [id]} = name |> String.split("/") |> Enum.split(-1)
+    {scope, id}
+  end
+
+  defp full_name(%{"id" => id, "scope" => scope}), do: Enum.join(scope ++ [id], "/")
+
+  defp ambiguous(name, surface, names, state) do
+    "#{inspect(name)} names #{length(names)} anchors of surface #{inspect(surface)} in " <>
+      "#{state.manifest}; name one with its scope: #{Enum.map_join(names, ", ", &inspect/1)}"
+  end
+
+  defp put_scope(locator, %{"scope" => []}), do: locator
+  defp put_scope(locator, %{"scope" => scope}), do: Map.put(locator, :scope, scope)
 
   defp put_key(locator, %{"key_attribute" => key}), do: Map.put(locator, :key_attribute, key)
   defp put_key(locator, _anchor), do: locator
@@ -273,7 +348,7 @@ defmodule AshJourneys.Anchors.Dom do
   # The anchor is on the step's surface, and `use` may name it.
   defp anchored(at, state, entity, what, id, use) do
     cond do
-      at.surface == nil and anchor(state, nil, id) == nil ->
+      at.surface == nil and resolve(state, nil, id) == {:error, :none} ->
         [
           err(
             at,
@@ -289,15 +364,18 @@ defmodule AshJourneys.Anchors.Dom do
         [blocker(at, entity, :surface, at.surface, nil, message)]
 
       true ->
-        case anchor(state, at.surface, id) do
-          nil ->
+        case resolve(state, at.surface, id) do
+          {:error, :none} ->
             message =
               "#{what} #{inspect(id)}: surface #{inspect(at.surface)} has no anchor " <>
                 "#{inspect(id)} in #{state.manifest} (it has #{inspect(anchor_ids(state, at.surface))})"
 
             [blocker(at, entity, :anchor, id, at.surface, message)]
 
-          anchor ->
+          {:error, {:ambiguous, names}} ->
+            [err(at, entity, "#{what} #{ambiguous(id, at.surface, names, state)}")]
+
+          {:ok, anchor} ->
             uses = Map.get(anchor, "steps", @default_uses)
 
             if use in uses,
@@ -390,12 +468,14 @@ defmodule AshJourneys.Anchors.Dom do
     end
   end
 
-  # The manifest as `{global, %{surface => anchors}}`, anchors by id; every problem
-  # is reported at once.
+  # The manifest as `{global, %{surface => anchors}}`, anchors as lists by id, each
+  # with its scope as a list; every problem is reported at once.
   defp manifest(data, path) do
     top = Map.keys(data) -- ~w(format source anchors surfaces)
+    format = data["format"]
+    scopes? = format == 2
 
-    {global, global_problems} = anchors(Map.get(data, "anchors"), "anchors")
+    {global, global_problems} = anchors(Map.get(data, "anchors"), "anchors", scopes?)
 
     {surfaces, surface_problems} =
       case Map.get(data, "surfaces", %{}) do
@@ -403,14 +483,9 @@ defmodule AshJourneys.Anchors.Dom do
           Enum.reduce(Enum.sort(surfaces), {%{}, []}, fn {id, surface}, {acc, problems} ->
             case surface do
               %{"anchors" => list} = s when map_size(s) == 1 ->
-                {anchors, more} = anchors(list, "surfaces.#{id}.anchors")
-                clashes = for key <- Map.keys(anchors), Map.has_key?(global, key), do: key
-
-                clash_problems =
-                  for key <- clashes,
-                      do: "surfaces.#{id}.anchors: #{inspect(key)} is also a global anchor"
-
-                {Map.put(acc, id, anchors), problems ++ more ++ clash_problems}
+                where = "surfaces.#{id}.anchors"
+                {anchors, more} = anchors(list, where, scopes?)
+                {Map.put(acc, id, anchors), problems ++ more ++ clashes(anchors, global, where)}
 
               _other ->
                 {acc, problems ++ ["surfaces.#{id}: is an object with only `anchors`"]}
@@ -422,7 +497,7 @@ defmodule AshJourneys.Anchors.Dom do
       end
 
     problems =
-      if(data["format"] == 1, do: [], else: ["format: is 1, got #{inspect(data["format"])}"]) ++
+      if(format in [1, 2], do: [], else: ["format: is 1 or 2, got #{inspect(format)}"]) ++
         Enum.map(top, &"#{&1}: is not a key of the manifest") ++
         if(is_map(Map.get(data, "source", %{})), do: [], else: ["source: is an object"]) ++
         global_problems ++ surface_problems
@@ -433,31 +508,81 @@ defmodule AshJourneys.Anchors.Dom do
     end
   end
 
-  defp anchors(nil, "anchors"), do: {%{}, ["anchors: is required (a list, possibly empty)"]}
+  defp anchors(nil, "anchors", _scopes?),
+    do: {%{}, ["anchors: is required (a list, possibly empty)"]}
 
-  defp anchors(list, where) when is_list(list) do
-    list
-    |> Enum.with_index()
-    |> Enum.reduce({%{}, []}, fn {anchor, index}, {acc, problems} ->
-      at = "#{where}[#{index}]"
+  defp anchors(list, where, scopes?) when is_list(list) do
+    {by_id, problems} =
+      list
+      |> Enum.with_index()
+      |> Enum.reduce({%{}, []}, fn {anchor, index}, {acc, problems} ->
+        at = "#{where}[#{index}]"
 
-      case anchor_problems(anchor, at) do
-        [] ->
-          id = anchor["id"]
+        case anchor_problems(anchor, at, scopes?) do
+          [] ->
+            anchor = Map.put(anchor, "scope", List.wrap(anchor["scope"]))
+            same = Map.get(acc, anchor["id"], [])
 
-          if Map.has_key?(acc, id),
-            do: {acc, problems ++ ["#{at}: anchor #{inspect(id)} is declared more than once"]},
-            else: {Map.put(acc, id, anchor), problems}
+            if Enum.any?(same, &(&1["scope"] == anchor["scope"])),
+              do:
+                {acc,
+                 problems ++ ["#{at}: anchor #{inspect(anchor["id"])} is declared more than once"]},
+              else: {Map.put(acc, anchor["id"], same ++ [anchor]), problems}
 
-        more ->
-          {acc, problems ++ more}
-      end
-    end)
+          more ->
+            {acc, problems ++ more}
+        end
+      end)
+
+    overlaps =
+      for {_id, same} <- Enum.sort(by_id), problem <- overlaps(same, same, where), do: problem
+
+    {Map.new(by_id, fn {id, same} -> {id, Enum.sort_by(same, & &1["scope"])} end),
+     problems ++ overlaps}
   end
 
-  defp anchors(_other, where), do: {%{}, ["#{where}: is a list of anchors"]}
+  defp anchors(_other, where, _scopes?), do: {%{}, ["#{where}: is a list of anchors"]}
 
-  defp anchor_problems(%{} = anchor, at) do
+  # A surface's anchor that shares an id with a global one: the same scope is the
+  # same anchor twice, and overlapping scopes are anchors no locator tells apart.
+  defp clashes(anchors, global, where) do
+    for {id, own} <- Enum.sort(anchors),
+        others = Map.get(global, id, []),
+        others != [],
+        problem <-
+          if(Enum.any?(own, fn a -> Enum.any?(others, &(&1["scope"] == a["scope"])) end),
+            do: ["#{where}: #{inspect(id)} is also a global anchor"],
+            else: overlaps(own, others, where)
+          ),
+        do: problem
+  end
+
+  # Two anchors with one id, where one's scope is within the other's (or either
+  # has none): the locator of the one finds the other's element too.
+  defp overlaps(these, those, where) do
+    for a <- these,
+        b <- those,
+        a["scope"] < b["scope"] or these != those,
+        a["scope"] != b["scope"],
+        within?(a["scope"], b["scope"]) or within?(b["scope"], a["scope"]),
+        uniq: true,
+        do:
+          "#{where}: the anchors #{inspect(a["id"])} #{scope_phrase(a)} and " <>
+            "#{scope_phrase(b)} overlap: one's locator also finds the other's element; " <>
+            "give each a scope the other's is not within"
+  end
+
+  # Whether every test id of `inner` is in `outer`, in order: then an element in
+  # `outer` is also in `inner`.
+  defp within?([], _outer), do: true
+  defp within?(_inner, []), do: false
+  defp within?([id | inner], [id | outer]), do: within?(inner, outer)
+  defp within?(inner, [_other | outer]), do: within?(inner, outer)
+
+  defp scope_phrase(%{"scope" => []}), do: "with no scope"
+  defp scope_phrase(%{"scope" => scope}), do: "in #{Enum.join(scope, "/")}"
+
+  defp anchor_problems(%{} = anchor, at, scopes?) do
     unknown = Map.keys(anchor) -- @anchor_keys
     id = anchor["id"]
 
@@ -471,6 +596,7 @@ defmodule AshJourneys.Anchors.Dom do
       strings(anchor, ~w(testid role name_key key_attribute description), at),
       names_problems(anchor["names"], at),
       steps_problems(anchor["steps"], at),
+      scope_problems(Map.fetch(anchor, "scope"), at, scopes?),
       if(
         is_nil(anchor["sources"]) or
           (is_list(anchor["sources"]) and Enum.all?(anchor["sources"], &is_binary/1)),
@@ -480,7 +606,23 @@ defmodule AshJourneys.Anchors.Dom do
     ])
   end
 
-  defp anchor_problems(_other, at), do: ["#{at}: is an object"]
+  defp anchor_problems(_other, at, _scopes?), do: ["#{at}: is an object"]
+
+  defp scope_problems(:error, _at, _scopes?), do: []
+
+  defp scope_problems({:ok, _scope}, at, false),
+    do: ["#{at}.scope: needs format 2 of the manifest"]
+
+  defp scope_problems({:ok, scope}, at, true) do
+    ids = List.wrap(scope)
+
+    if ids != [] and Enum.all?(ids, &(is_binary(&1) and Regex.match?(@id, &1))),
+      do: [],
+      else: [
+        "#{at}.scope: is a test id, or a non-empty list of them, each of letters, digits, " <>
+          "`_`, `.`, `:` and `-`"
+      ]
+  end
 
   defp address_problems(anchor, at) do
     case {Map.has_key?(anchor, "testid"), Map.has_key?(anchor, "role")} do

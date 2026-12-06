@@ -331,7 +331,13 @@ defmodule AshJourneys.Dsl do
     examples: [~S|click "items.save"|],
     target: Dsl.Click,
     args: [:anchor],
-    schema: [anchor: [type: :string, required: true, doc: "The DOM anchor's id."]]
+    schema: [
+      anchor: [
+        type: :string,
+        required: true,
+        doc: "The DOM anchor's id, or its scoped name (`scope/id`)."
+      ]
+    ]
   }
 
   @select %Spark.Dsl.Entity{
@@ -344,7 +350,11 @@ defmodule AshJourneys.Dsl do
     target: Dsl.Select,
     args: [:anchor],
     schema: [
-      anchor: [type: :string, required: true, doc: "The DOM anchor's id."],
+      anchor: [
+        type: :string,
+        required: true,
+        doc: "The DOM anchor's id, or its scoped name (`scope/id`)."
+      ],
       option: [type: :string, required: true, doc: "The option's value or label."]
     ]
   }

@@ -466,6 +466,259 @@ defmodule AshJourneys.AppsTest do
     end
   end
 
+  describe "scoped DOM anchors" do
+    @scoped "test/fixtures/dom_anchors/scoped.json"
+
+    @scoped_apps """
+    apps: [
+        main: [surfaces: AshJourneys.Test.Surfaces],
+        second: [
+          surfaces: AshJourneys.Test.SecondSurfaces,
+          anchors: {AshJourneys.Anchors.Dom, manifest: "#{@scoped}"}
+        ]
+      ],
+      default_app: :main
+    """
+
+    defp scoped_state do
+      {:ok, state} = Anchors.Dom.init([manifest: @scoped], %{app: :second, module: nil})
+      state
+    end
+
+    defp refusal(manifest) do
+      path =
+        Path.join(System.tmp_dir!(), "dom-anchors-#{System.unique_integer([:positive])}.json")
+
+      File.write!(path, Jason.encode!(manifest))
+
+      try do
+        Anchors.Dom.init([manifest: path], %{app: :second, module: nil})
+      after
+        File.rm!(path)
+      end
+    end
+
+    test "an anchor is found inside its scope; a shared id is named with its scope" do
+      state = scoped_state()
+
+      assert Anchors.Dom.locator(state, :item, "item-notes/clear-all", :en) ==
+               {:ok, %{testid: "clear-all", scope: ["item-notes"]}}
+
+      # A chain, named by its innermost scope or by all of it.
+      for name <- ["item-tags/clear-all", "item-page/item-tags/clear-all"] do
+        assert Anchors.Dom.locator(state, :item, name, :en) ==
+                 {:ok, %{testid: "clear-all", scope: ["item-page", "item-tags"]}}
+      end
+
+      # A scoped anchor no other shares the id of is named alone.
+      assert Anchors.Dom.locator(state, :item, "section.save", :en) ==
+               {:ok, %{role: "button", name: "Save", scope: ["item-notes"]}}
+
+      assert Anchors.Dom.locator(state, :item, "item.title", :en) ==
+               {:ok, %{testid: "item-title"}}
+
+      assert Anchors.Dom.anchor_ids(state, :item) == [
+               "item-notes/clear-all",
+               "item-page/item-tags/clear-all",
+               "item.title",
+               "nav.items",
+               "section.save"
+             ]
+    end
+
+    test "a shared id named alone is never the first of its anchors" do
+      state = scoped_state()
+
+      assert {:error, message} = Anchors.Dom.locator(state, :item, "clear-all", :en)
+
+      assert message =~
+               ~s("clear-all" names 2 anchors of surface :item in #{@scoped}; name one with its ) <>
+                 ~s(scope: "item-notes/clear-all", "item-page/item-tags/clear-all")
+
+      assert Anchors.Dom.resolve(state, :item, "clear-all") ==
+               {:error, {:ambiguous, ["item-notes/clear-all", "item-page/item-tags/clear-all"]}}
+
+      assert Anchors.Dom.anchor(state, :item, "clear-all") == nil
+
+      # A scope no anchor of the id has is no anchor.
+      assert {:error, message} = Anchors.Dom.locator(state, :item, "item-history/clear-all", :en)
+      assert message =~ ~s(no anchor "item-history/clear-all" on surface :item)
+    end
+
+    test "a format 1 manifest is still read, and its anchors have no scope" do
+      app = Info.app(AppJourneys, :second)
+      assert (@manifest |> File.read!() |> Jason.decode!())["format"] == 1
+
+      assert {:ok, locator} = Anchors.Dom.locator(app.state, :item, "item.title", :en)
+      assert locator == %{testid: "item-title"}
+      assert Anchors.Dom.anchor(app.state, :item, "item.title")["scope"] == []
+    end
+
+    test "refuses a scope in format 1, one that is not test ids, and scopes that overlap" do
+      anchor = &Map.merge(%{"id" => "x", "testid" => "x"}, &1)
+
+      assert {:error, message} =
+               refusal(%{"format" => 1, "anchors" => [anchor.(%{"scope" => "a"})]})
+
+      assert message =~ "anchors[0].scope: needs format 2 of the manifest"
+
+      assert {:error, message} =
+               refusal(%{
+                 "format" => 2,
+                 "anchors" => [
+                   anchor.(%{"scope" => []}),
+                   anchor.(%{"id" => "y", "scope" => "#a"})
+                 ]
+               })
+
+      assert message =~ "anchors[0].scope: is a test id, or a non-empty list of them"
+      assert message =~ "anchors[1].scope: is a test id"
+
+      assert {:error, message} = refusal(%{"format" => 3, "anchors" => []})
+      assert message =~ "format: is 1 or 2, got 3"
+
+      # A shared id with no scope, or a scope within another's, is found by both locators.
+      assert {:error, message} =
+               refusal(%{"format" => 2, "anchors" => [anchor.(%{}), anchor.(%{"scope" => "a"})]})
+
+      assert message =~
+               ~s(anchors: the anchors "x" with no scope and in a overlap: one's locator also ) <>
+                 "finds the other's element"
+
+      assert {:error, message} =
+               refusal(%{
+                 "format" => 2,
+                 "anchors" => [anchor.(%{"scope" => "b"}), anchor.(%{"scope" => ["a", "c", "b"]})]
+               })
+
+      assert message =~ ~s(the anchors "x" in a/c/b and in b overlap)
+
+      assert {:error, message} =
+               refusal(%{
+                 "format" => 2,
+                 "anchors" => [anchor.(%{"scope" => "a"}), anchor.(%{"scope" => "a"})]
+               })
+
+      assert message =~ ~s(anchors[1]: anchor "x" is declared more than once)
+
+      # A surface's anchor against a global one: the same scope is the same anchor.
+      assert {:error, message} =
+               refusal(%{
+                 "format" => 2,
+                 "anchors" => [anchor.(%{"scope" => "a"})],
+                 "surfaces" => %{"item" => %{"anchors" => [anchor.(%{"scope" => "a"})]}}
+               })
+
+      assert message =~ ~s(surfaces.item.anchors: "x" is also a global anchor)
+
+      assert {:error, message} =
+               refusal(%{
+                 "format" => 2,
+                 "anchors" => [anchor.(%{})],
+                 "surfaces" => %{"item" => %{"anchors" => [anchor.(%{"scope" => "a"})]}}
+               })
+
+      assert message =~ ~s(surfaces.item.anchors: the anchors "x" in a and with no scope overlap)
+
+      # Scopes neither of which is within the other tell their anchors apart.
+      assert {:ok, _state} =
+               refusal(%{
+                 "format" => 2,
+                 "anchors" => [
+                   anchor.(%{"scope" => ["a", "b"]}),
+                   anchor.(%{"scope" => ["a", "c"]})
+                 ],
+                 "surfaces" => %{"item" => %{"anchors" => [anchor.(%{"scope" => "d"})]}}
+               })
+    end
+
+    test "a journey names a shared id with its scope; named alone, it fails listing the names" do
+      {module, []} =
+        compile(
+          """
+          step :clear, as: :admin, in: :second do
+            open :item
+            click "item-notes/clear-all"
+            click "item-tags/clear-all"
+            say "Clear both."
+          end
+          """,
+          apps: @scoped_apps
+        )
+
+      # The IR records the name as the journey wrote it.
+      [clear] = Info.ir(module, :sample)["steps"]
+
+      assert [
+               %{"type" => "open"},
+               %{"type" => "click", "anchor" => "item-notes/clear-all", "surface" => "item"},
+               %{"type" => "click", "anchor" => "item-tags/clear-all", "surface" => "item"}
+             ] = clear["body"]
+
+      {_module, [error]} =
+        compile(
+          """
+          step :clear, as: :admin, in: :second do
+            open :item
+            click "clear-all"
+            say "Clear."
+          end
+          """,
+          apps: @scoped_apps
+        )
+
+      assert error.message =~
+               ~s(click "clear-all" names 2 anchors of surface :item in #{@scoped}; name one ) <>
+                 ~s(with its scope: "item-notes/clear-all", "item-page/item-tags/clear-all")
+
+      {_module, [error]} =
+        compile(
+          """
+          step :clear, as: :admin, in: :second do
+            open :item
+            click "item-history/clear-all"
+            say "Clear."
+          end
+          """,
+          apps: @scoped_apps
+        )
+
+      assert error.message =~ ~s(surface :item has no anchor "item-history/clear-all")
+
+      # A scoped name is still never a CSS selector.
+      {_module, [error | _]} =
+        compile(
+          """
+          step :clear, as: :admin, in: :second do
+            open :item
+            click "item-notes > clear-all"
+            say "Clear."
+          end
+          """,
+          apps: @scoped_apps
+        )
+
+      assert error.message =~ "is not an anchor id"
+    end
+
+    test "the scoped fixture is valid against the published schema, which keeps scopes to format 2" do
+      schema = Anchors.Dom.schema_path() |> File.read!() |> Jason.decode!() |> JSV.build!()
+      data = @scoped |> File.read!() |> Jason.decode!()
+      assert {:ok, _} = JSV.validate(data, schema)
+
+      as_format_1 = Map.put(data, "format", 1)
+      assert {:error, _} = JSV.validate(as_format_1, schema)
+
+      empty_scope = put_in(data, ["surfaces", "item", "anchors", Access.at(1), "scope"], [])
+      assert {:error, _} = JSV.validate(empty_scope, schema)
+
+      css_scope = put_in(data, ["surfaces", "item", "anchors", Access.at(1), "scope"], "#notes")
+      assert {:error, _} = JSV.validate(css_scope, schema)
+
+      assert {:error, _} = JSV.validate(Map.put(data, "format", 3), schema)
+    end
+  end
+
   describe "a probe" do
     test "answers at once when the record is visible, measured" do
       Process.put(:probe_answers, [:visible])
