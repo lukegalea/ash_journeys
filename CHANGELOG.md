@@ -23,5 +23,8 @@
 - `AshJourneys.Persona.sign_in/3` (optional) signs a persona in to each app it walks.
 - Run manifests record each step's `awaits` and `requests`, and the run's `har` file; approval asks for
   each await and expected request to be recorded.
+- Approval reads each expected request's answer from the manifest: a request recorded with no answer,
+  or answered 400 or more, does not measure the step, whatever the runner said of it. A runner that
+  raises on such an answer, as `ash_browser_tests` does, records no different run.
 - A recorded request may carry the `trace_id` it was sent with and the `server` span (`trace_id`,
   `span_id`) the app's backend recorded for it.
