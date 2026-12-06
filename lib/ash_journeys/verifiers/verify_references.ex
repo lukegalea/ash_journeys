@@ -136,7 +136,9 @@ defmodule AshJourneys.Verifiers.VerifyReferences do
       supported = App.step_kinds(app)
       {body, body_errors} = supported(at, app, step.body, supported)
       {narration, narration_errors} = supported(at, app, step.narration, supported)
-      checked = app.provider.verify_step(%{step | body: body, narration: narration}, at, app.state)
+
+      checked =
+        app.provider.verify_step(%{step | body: body, narration: narration}, at, app.state)
 
       body_errors ++ narration_errors ++ Enum.map(checked, &on_app(&1, step.app))
     else

@@ -584,7 +584,8 @@ defmodule AshJourneys.Dsl do
       ],
       in: [
         type: :atom,
-        doc: "The app the step walks (`use AshJourneys.Journeys, apps: …`); the default app when omitted."
+        doc:
+          "The app the step walks (`use AshJourneys.Journeys, apps: …`); the default app when omitted."
       ]
     ]
   }
