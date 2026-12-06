@@ -185,7 +185,9 @@ defmodule AshJourneys.Tour do
 
   defp tour(guide, %{module: module, ir: ir}, surface, manifest_opts) do
     persona = main_persona(ir)
-    mains = Enum.filter(ir["steps"], &(&1["as"] == persona))
+    # A tour is drawn over the default app's surfaces: steps on another app are not
+    # on them.
+    mains = Enum.filter(ir["steps"], &(&1["as"] == persona and not Map.has_key?(&1, "app")))
     texts = Map.new(guide.steps, &{&1.name, &1.narration})
 
     case Enum.filter(mains, &(&1["surface"] == surface)) do

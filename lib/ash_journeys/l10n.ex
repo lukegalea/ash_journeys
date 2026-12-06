@@ -256,7 +256,6 @@ defmodule AshJourneys.L10n do
           {:ok, %{String.t() => String.t()}} | {:error, [String.t()]}
   def texts(%{module: module, ir: ir}, locale, manifest_opts \\ []) do
     backend = Info.gettext(module)
-    registry = Info.surface_registry(module)
     locale = Info.gettext_locale(module, locale)
 
     header =
@@ -267,6 +266,7 @@ defmodule AshJourneys.L10n do
     steps =
       for step <- ir["steps"],
           {item, n} <- Enum.with_index(step["narration"], 1),
+          registry = Info.surface_registry(module, Info.step_app(module, step)),
           entry <- narration(step["name"], item, n, registry, backend, locale, manifest_opts),
           do: entry
 

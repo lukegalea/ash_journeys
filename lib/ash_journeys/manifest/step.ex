@@ -39,6 +39,19 @@ defmodule AshJourneys.Manifest.Step do
       not check tours, so its manifest reads and writes as it did before the
       key existed.
 
+    * `awaits`: each `await` of the step as the run measured it
+      (`AshJourneys.Probe.await/7`): `%{"node" => n, "kind", "binding", "app",
+      "within", "status" => "visible" | "timeout" | "error", "waited_ms",
+      "attempts"}`, with `"stalled_at"` (the last stage the probe reported) on a
+      timeout and `"reason"` on an error. Recorded only when the step awaits.
+    * `requests`: each request the step made to an app's declared API origins,
+      as the runner captured it: `%{"app", "method", "route", "source" =>
+      "network" | "page"}`, with `"operation"` and `"operation_type"` for a
+      GraphQL request, `"status"` and `"duration_ms"` when they were seen, and
+      `"node"`, the index in the step's IR `body` of the `expect request` it
+      matched. A route names ids as `:id` and `:uuid`. Recorded only when the
+      step made such a request.
+
   A run that captures evidence (the manifest's `capture`) adds, for each step it
   ran; each is `nil`, and not written, otherwise:
 
@@ -63,8 +76,8 @@ defmodule AshJourneys.Manifest.Step do
       (the page and query state a history back brought back); `before` and
       `after` are what the runner read, as strings. An interaction after the
       one that failed was never attempted, and is not listed.
-    * `expectations`: each `expect`, `shows` and `task` node of the step's IR
-      `body`, in order, as `%{"node" => n, "type" => type, "status" => "passed"
+    * `expectations`: each `expect`, `shows`, `task`, `text`, `row` and
+      `request` node of the step's IR `body`, in order, as `%{"node" => n, "type" => type, "status" => "passed"
       | "failed" | "not_run"}`.
     * `audit`: for each row action and submit an `expect audit: true` of the
       step proved, `%{"resource", "action", "record", "status" => "measured",
@@ -93,7 +106,9 @@ defmodule AshJourneys.Manifest.Step do
     figures: [],
     bound: %{},
     tasks: [],
-    shown: []
+    shown: [],
+    awaits: [],
+    requests: []
   ]
 
   @type status :: :passed | :failed | :errored | :skipped
@@ -128,7 +143,9 @@ defmodule AshJourneys.Manifest.Step do
           snapshot: %{String.t() => AshJourneys.Manifest.Measurement.t()} | nil,
           interactions: [%{String.t() => term()}] | nil,
           expectations: [%{String.t() => term()}] | nil,
-          audit: [%{String.t() => term()}] | nil
+          audit: [%{String.t() => term()}] | nil,
+          awaits: [%{String.t() => term()}],
+          requests: [%{String.t() => term()}]
         }
 
   @doc "The step statuses a manifest may record."

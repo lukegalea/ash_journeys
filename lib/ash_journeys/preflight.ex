@@ -54,11 +54,12 @@ defmodule AshJourneys.Preflight do
   """
   @spec check(module(), atom(), keyword()) :: :ok | {:error, [String.t()]}
   def check(module, name, manifest_opts \\ []) do
-    registry = Info.surface_registry(module)
-    steps = module |> Info.journey!(name) |> Ir.step_surfaces()
-
-    (Enum.flat_map(steps, &step(registry, manifest_opts, &1)) ++
-       forms(registry, manifest_opts, steps))
+    module
+    |> a2ui_steps(name)
+    |> Enum.flat_map(fn {registry, steps} ->
+      Enum.flat_map(steps, &step(registry, manifest_opts, &1)) ++
+        forms(registry, manifest_opts, steps)
+    end)
     |> case do
       [] -> :ok
       errors -> {:error, errors}
@@ -73,12 +74,11 @@ defmodule AshJourneys.Preflight do
   @spec check_world(module(), atom(), %{atom() => term()}, keyword()) ::
           :ok | {:error, [String.t()]}
   def check_world(module, name, bindings, manifest_opts \\ []) do
-    registry = Info.surface_registry(module)
-
     module
-    |> Info.journey!(name)
-    |> Ir.step_surfaces()
-    |> Enum.flat_map_reduce(%{states: %{}, rows: %{}}, fn {%Step{} = step, surface}, acc ->
+    |> a2ui_steps(name)
+    |> Enum.flat_map(fn {registry, steps} -> Enum.map(steps, &{registry, &1}) end)
+    |> Enum.flat_map_reduce(%{states: %{}, rows: %{}}, fn {registry, {%Step{} = step, surface}},
+                                                          acc ->
       at = %{
         registry: registry,
         opts: manifest_opts,
@@ -100,6 +100,23 @@ defmodule AshJourneys.Preflight do
       {[], _acc} -> :ok
       {errors, _acc} -> {:error, errors}
     end
+  end
+
+  # The steps on each app drawn with A2UI, with that app's registry, in the order of
+  # the default app first. Steps on any other app have no A2UI manifest to check.
+  defp a2ui_steps(module, name) do
+    apps = Info.apps(module)
+    default = Info.default_app(module)
+
+    module
+    |> Info.journey!(name)
+    |> Ir.step_surfaces()
+    |> Enum.filter(fn {%Step{app: app}, _surface} ->
+      AshJourneys.App.a2ui?(apps[app || default])
+    end)
+    |> Enum.group_by(fn {%Step{app: app}, _surface} -> app end)
+    |> Enum.sort_by(fn {app, _steps} -> app != nil end)
+    |> Enum.map(fn {app, steps} -> {Info.surface_registry(module, app), steps} end)
   end
 
   defp step(registry, opts, {%Step{name: name, body: body}, surface} = pair) do

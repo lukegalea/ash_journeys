@@ -699,8 +699,59 @@ defmodule AshJourneys.Approval do
     problems ++
       bound_problems(step, ir_step) ++
       tasks_problems(step, ir_step) ++
-      shown_problems(step, ir_step) ++ figures_problems(step, ir_step, figures)
+      shown_problems(step, ir_step) ++
+      awaits_problems(step, ir_step) ++
+      requests_problems(step, ir_step) ++ figures_problems(step, ir_step, figures)
   end
+
+  # Every `await` of the step is recorded as visible within its bound, and nothing
+  # else is.
+  defp awaits_problems(step, ir_step) do
+    declared =
+      for {%{"type" => "await"} = await, node} <- Enum.with_index(ir_step["body"]),
+          do: {node, await}
+
+    recorded = Map.new(step.awaits, &{&1["node"], &1})
+
+    Enum.flat_map(declared, fn {node, %{"within" => within} = await} ->
+      what = "awaits #{await["kind"]} #{await["binding"]}"
+
+      case recorded[node] do
+        nil ->
+          ["#{what} but recorded no measurement of it, so it was not measured"]
+
+        %{"status" => "visible", "waited_ms" => waited} when waited <= within ->
+          []
+
+        %{"status" => "visible", "waited_ms" => waited} ->
+          ["#{what} within #{within} ms but it took #{waited} ms"]
+
+        %{"status" => status} = measured ->
+          ["#{what} but it ended #{status}#{stalled(measured)}"]
+      end
+    end) ++
+      for node <- Map.keys(recorded) -- Enum.map(declared, &elem(&1, 0)),
+          do: "recorded an await at node #{node}, which is not one of its awaits"
+  end
+
+  defp stalled(%{"stalled_at" => stage}), do: " (stalled at #{stage})"
+  defp stalled(_measured), do: ""
+
+  # Every request the step expects is matched by a request it recorded.
+  defp requests_problems(step, ir_step) do
+    matched = for %{"node" => node} <- step.requests, uniq: true, do: node
+
+    for {%{"type" => "request"} = request, node} <- Enum.with_index(ir_step["body"]),
+        node not in matched,
+        do:
+          "expects #{describe_request(request)} but recorded no such request, so it was not measured"
+  end
+
+  defp describe_request(%{"protocol" => "graphql"} = request),
+    do: "GraphQL #{request["operation_type"]} #{request["operation"]}"
+
+  defp describe_request(%{"protocol" => "http"} = request),
+    do: "#{request["method"]} #{request["route"]}"
 
   defp trace_problem(%Step{correlation_id: id, span_ids: [_ | _]}, :recorded) when id != nil,
     do: nil
