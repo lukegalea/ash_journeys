@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- A surface's A2UI manifest of any version but 3, or with no version, is refused, naming the surface
+  and the version it has (`AshJourneys.SurfaceLookup.checked/2`), instead of failing on a missing key.
+  A host on an ash_a2ui that emits version 2 must move to one that emits version 3.
 - DOM anchor manifests have a format 2, whose anchors may carry a `scope`: the test id of the element
   an anchor is inside, or a chain of them. Anchors with different scopes may share an id; a journey
   names one as `"scope/id"`, and a shared id named alone is a compile error listing the names. The

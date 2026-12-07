@@ -145,7 +145,9 @@ The verifiers check, when the module compiles:
 
 - every surface id against the host's surface registry;
 - every row-action and table id against the `AshA2ui.Manifest` of the surface the
-  step's persona is on (ash_a2ui is an optional dependency);
+  step's persona is on (ash_a2ui is an optional dependency). The manifest must be
+  version 3; any other version is refused with an error naming the surface and the
+  version it has;
 - every form, field, wizard step, table, section, primary action and anchor a
   step uses or names against that manifest, and every `fill` value cast against the input of
   the form's Ash action, naming the input and its type when it does not cast;

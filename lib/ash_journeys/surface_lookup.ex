@@ -11,6 +11,10 @@ defmodule AshJourneys.SurfaceLookup do
 
   @compile {:no_warn_undefined, AshA2ui.Manifest}
 
+  # The A2UI manifest version every lookup here reads (forms, sections, steps and
+  # primary actions arrived in version 3).
+  @manifest_version 3
+
   @doc "Whether the registry has a surface `id`."
   @spec known?(module(), atom()) :: boolean()
   def known?(registry, id), do: registry.surface(id) != nil
@@ -31,9 +35,25 @@ defmodule AshJourneys.SurfaceLookup do
 
       %{ui: ui} ->
         if Code.ensure_loaded?(AshA2ui.Manifest),
-          do: {:ok, AshA2ui.Manifest.for_surface(ui, opts)},
+          do: ui |> AshA2ui.Manifest.for_surface(opts) |> checked(id),
           else: {:error, "naming a table or row action needs ash_a2ui, which is not loaded"}
     end
+  end
+
+  @doc """
+  The manifest of surface `id` when it is in the format this package reads (A2UI
+  manifest version #{@manifest_version}), or an error naming the surface and the
+  version it has. Every lookup below reads keys of that version, so a manifest of
+  another version is refused here rather than failing on a missing key.
+  """
+  @spec checked(map(), atom()) :: {:ok, map()} | {:error, String.t()}
+  def checked(%{version: @manifest_version} = manifest, _id), do: {:ok, manifest}
+
+  def checked(manifest, id) do
+    {:error,
+     "surface #{inspect(id)} has an A2UI manifest of version #{inspect(Map.get(manifest, :version))}, " <>
+       "but ash_journeys reads version #{@manifest_version}; " <>
+       "use an ash_a2ui that emits version #{@manifest_version}"}
   end
 
   @doc """
