@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- A run manifest's step records `retries`: each time the runner tried again inside the step (a
+  navigation made again after a network error, a page reloaded because its app did not boot). A step
+  with any is flaky: `AshJourneys.RunEvidence` classes it `:flaky` (or `:retried` when it failed), the
+  run is not evidence, and approval refuses it.
+- A step that failed or errored records `failure`: a screenshot beside the manifest, the whole page's
+  accessibility snapshot and its path, each an `AshJourneys.Manifest.Measurement`. A measurement may be
+  a `file` (`Measurement.file/2`: a name and its SHA-256), and may be unmeasured for `no_page`.
 - A surface's A2UI manifest of any version but 3, or with no version, is refused, naming the surface
   and the version it has (`AshJourneys.SurfaceLookup.checked/2`), instead of failing on a missing key.
   A host on an ash_a2ui that emits version 2 must move to one that emits version 3.

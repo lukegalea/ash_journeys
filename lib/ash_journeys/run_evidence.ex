@@ -26,7 +26,9 @@ defmodule AshJourneys.RunEvidence do
       was clean, or a `tree.commit` that is not the manifest's `commit`;
     * `:dirty_tree`: its checkout had changes;
     * `:retried`: it is not the run's first attempt (`retries` over 0);
-    * `:flaky`: a step took more than one attempt;
+    * `:flaky`: a step took more than one attempt, or the runner had to retry
+      inside it (a navigation made again after a network error, a page
+      reloaded because its app had not booted: the step's `retries`);
     * `:errored`: the run reached no verdict.
 
   A run that is not evidence is still kept, for diagnosis: a store records it
@@ -36,10 +38,12 @@ defmodule AshJourneys.RunEvidence do
 
   Each step gets a `class`:
 
-    * `:evidence`: it passed or failed on its first attempt;
-    * `:flaky`: it passed on a later attempt (`attempt` says which). Never
-      evidence, and it makes the run not evidence;
-    * `:retried`: it failed on a later attempt;
+    * `:evidence`: it passed or failed on its first attempt, with no retry
+      inside it;
+    * `:flaky`: it passed on a later attempt (`attempt` says which), or after
+      a retry inside it (`retries` says how many). Never evidence, and it
+      makes the run not evidence;
+    * `:retried`: it failed on a later attempt, or after a retry inside it;
     * `:errored`: it never reached a verdict;
     * `:skipped`: an earlier step stopped the run.
 
@@ -75,6 +79,7 @@ defmodule AshJourneys.RunEvidence do
           actor: String.t(),
           status: Step.status(),
           attempt: pos_integer(),
+          retries: non_neg_integer(),
           class: step_class(),
           measured: %{String.t() => Measurement.presence()}
         }
@@ -133,6 +138,7 @@ defmodule AshJourneys.RunEvidence do
       actor: step.actor,
       status: step.status,
       attempt: step.attempts,
+      retries: length(step.retries),
       class: class(step),
       measured: measured(step, capture || [])
     }
@@ -140,8 +146,8 @@ defmodule AshJourneys.RunEvidence do
 
   defp class(%Step{status: :skipped}), do: :skipped
   defp class(%Step{status: :errored}), do: :errored
-  defp class(%Step{status: :passed, attempts: 1}), do: :evidence
-  defp class(%Step{status: :failed, attempts: 1}), do: :evidence
+  defp class(%Step{status: :passed, attempts: 1, retries: []}), do: :evidence
+  defp class(%Step{status: :failed, attempts: 1, retries: []}), do: :evidence
   defp class(%Step{status: :passed}), do: :flaky
   defp class(%Step{status: :failed}), do: :retried
 
@@ -213,11 +219,19 @@ defmodule AshJourneys.RunEvidence do
         [
           {:flaky,
            "step(s) " <>
-             Enum.map_join(later, ", ", &"#{&1.name} (attempt #{&1.attempt})") <>
-             " took more than one attempt (flaky); only a first attempt is evidence"}
+             Enum.map_join(later, ", ", &later_step/1) <>
+             " took more than one attempt or retried inside it (flaky); only a first " <>
+             "attempt with no retry is evidence"}
         ]
     end
   end
+
+  defp later_step(%{retries: 0} = step), do: "#{step.name} (attempt #{step.attempt})"
+
+  defp later_step(step),
+    do:
+      "#{step.name} (attempt #{step.attempt}, #{step.retries} " <>
+        "retr#{if step.retries == 1, do: "y", else: "ies"} inside it)"
 
   defp errored(%Manifest{status: :errored}),
     do: [{:errored, "the run errored, so it reached no verdict"}]

@@ -376,6 +376,95 @@ defmodule AshJourneys.RunEvidenceTest do
       assert RunEvidence.evidence_steps(flaky) == []
     end
 
+    test "a step that passed after a retry inside it is flaky, never evidence", %{
+      captured: captured
+    } do
+      [first | rest] = captured.steps
+      retry = %{"kind" => "navigation", "app" => "main", "reason" => "net::ERR_EMPTY_RESPONSE"}
+      flaky = %{captured | steps: [%{first | retries: [retry]} | rest]}
+
+      assert %{evidence?: false, reasons: reasons, steps: [step | _]} =
+               RunEvidence.classify(flaky)
+
+      assert %{class: :flaky, attempt: 1, retries: 1} = step
+      assert [{:flaky, message}] = reasons
+      assert message =~ "#{first.name} (attempt 1, 1 retry inside it)"
+      assert RunEvidence.evidence_steps(flaky) == []
+
+      # A step that failed after a retry is retried, not evidence of a failure.
+      failed = %{flaky | steps: [%{first | retries: [retry], status: :failed} | rest]}
+      assert %{steps: [%{class: :retried} | _]} = RunEvidence.classify(failed)
+
+      # The retry survives the manifest's bytes.
+      assert {:ok, read} = flaky |> Manifest.encode() |> Manifest.decode()
+      assert [%{retries: [^retry]} | _] = read.steps
+    end
+
+    test "a step's retries carry their kind and no token-shaped reason", %{captured: captured} do
+      [first | rest] = captured.steps
+
+      for {retry, problem} <- [
+            {%{"kind" => "reload", "app" => "main", "reason" => "x"}, ".kind: expected"},
+            {%{"kind" => "navigation", "app" => "main"}, ".reason: missing"},
+            {%{"kind" => "boot", "app" => "main", "reason" => "token " <> @jwt},
+             ".reason: holds a token-shaped value (jwt)"}
+          ] do
+        bytes = Manifest.encode(%{captured | steps: [%{first | retries: [retry]} | rest]})
+        assert {:error, problems} = Manifest.decode(bytes)
+        assert Enum.any?(problems, &(&1 =~ problem)), inspect(problems)
+      end
+    end
+
+    test "a step that did not pass records what the page showed, and reads it back", %{
+      captured: captured
+    } do
+      [first | rest] = captured.steps
+
+      failure = %{
+        "screenshot" => Measurement.file("01-open.failure.png", "png bytes"),
+        "a11y" => Measurement.text("page", "- heading \"Not found\""),
+        "url" => Measurement.url("http://127.0.0.1:4000/app/users")
+      }
+
+      failed = %{
+        captured
+        | status: :failed,
+          steps: [%{first | status: :failed, failure: failure} | rest]
+      }
+
+      assert {:ok, read} = failed |> Manifest.encode() |> Manifest.decode()
+      assert [%{failure: ^failure} | _] = read.steps
+
+      # With no page, each value is unmeasured, and still recorded.
+      no_page = Map.new(failure, fn {key, _} -> {key, Measurement.unmeasured("no_page")} end)
+      errored = %{failed | steps: [%{first | status: :errored, failure: no_page} | rest]}
+
+      assert {:ok, %{steps: [%{failure: ^no_page} | _]}} =
+               errored |> Manifest.encode() |> Manifest.decode()
+
+      # A passed step records none, a screenshot is a file name, and every key is there.
+      for {step, problem} <- [
+            {%{first | failure: failure}, ".failure: recorded for a step that passed"},
+            {%{
+               first
+               | status: :failed,
+                 failure: %{
+                   failure
+                   | "screenshot" => %{
+                       "status" => "measured",
+                       "file" => "../x.png",
+                       "sha256" => String.duplicate("a", 64)
+                     }
+                 }
+             }, ".screenshot.file: expected a file name"},
+            {%{first | status: :failed, failure: Map.delete(failure, "a11y")}, ".a11y: missing"}
+          ] do
+        bytes = Manifest.encode(%{captured | steps: [step | rest]})
+        assert {:error, problems} = Manifest.decode(bytes)
+        assert Enum.any?(problems, &(&1 =~ problem)), inspect(problems)
+      end
+    end
+
     test "a later attempt of the run, or a run that errored, is not evidence", %{
       captured: captured
     } do

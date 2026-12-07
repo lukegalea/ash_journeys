@@ -195,6 +195,8 @@ defmodule AshJourneys.Manifest do
     |> put_set("audit", step.audit)
     |> then(&if(step.awaits == [], do: &1, else: Map.put(&1, "awaits", step.awaits)))
     |> then(&if(step.requests == [], do: &1, else: Map.put(&1, "requests", step.requests)))
+    |> then(&if(step.retries == [], do: &1, else: Map.put(&1, "retries", step.retries)))
+    |> put_set("failure", step.failure)
   end
 
   defp step_fields(%Step{} = step) do
@@ -455,7 +457,7 @@ defmodule AshJourneys.Manifest do
   end
 
   @optional_step_keys ~w(bound tasks shown tour_checked snapshot interactions expectations audit
-                         awaits requests)
+                         awaits requests retries failure)
 
   # `bound`, `tasks`, `shown` and `tour_checked` are optional: a step that binds
   # nothing, expects no task, or expects nothing shown, and a run that does not
@@ -489,8 +491,20 @@ defmodule AshJourneys.Manifest do
     {requests, request_problems} =
       optional(map, "requests", [], Json.list(Json.object(&request/2)), path)
 
+    {retries, retry_problems} =
+      optional(map, "retries", [], Json.list(Json.object(&retry/2)), path)
+
+    {failure, failure_problems} = optional(map, "failure", nil, Json.object(&failure/2), path)
+
+    failure_problems =
+      if failure != nil and map["status"] in ["passed", "skipped"],
+        do: failure_problems ++ ["#{path}.failure: recorded for a step that #{map["status"]}"],
+        else: failure_problems
+
     optional_problems =
       await_problems ++
+        retry_problems ++
+        failure_problems ++
         request_problems ++
         bound_problems ++
         task_problems ++
@@ -515,7 +529,9 @@ defmodule AshJourneys.Manifest do
              shown: shown,
              tour_checked: tour_checked,
              awaits: awaits,
-             requests: requests
+             requests: requests,
+             retries: retries,
+             failure: failure
            })
          ), []}
 
@@ -598,6 +614,51 @@ defmodule AshJourneys.Manifest do
       },
       optional: %{"stalled_at" => Json.string(), "reason" => Json.string()}
     )
+  end
+
+  # A retry the runner made inside the step: a navigation made again after a
+  # network error, or a page reloaded because its app's boot gate did not fire.
+  defp retry(map, path) do
+    {retry, problems} =
+      plain(map, path, ~w(kind app reason),
+        required: %{
+          "kind" =>
+            Json.check(&(&1 in Step.retry_kinds()), Enum.join(Step.retry_kinds(), " or ")),
+          "app" => Json.string(),
+          "reason" => Json.string()
+        },
+        optional: %{}
+      )
+
+    case retry && Measurement.secrets(retry["reason"]) do
+      kinds when kinds in [nil, []] ->
+        {retry, problems}
+
+      kinds ->
+        {nil, ["#{path}.reason: holds a token-shaped value (#{Enum.join(kinds, ", ")})"]}
+    end
+  end
+
+  # What a step that did not pass showed when it stopped: a screenshot written
+  # beside the manifest, the whole page's accessibility snapshot and its path,
+  # each measured or unmeasured with its reason.
+  defp failure(map, path) do
+    reads = [{"screenshot", :file}, {"a11y", :text}, {"url", :url}]
+    problems = Json.unknown_keys(map, Enum.map(reads, &elem(&1, 0)), path)
+
+    {value, problems} =
+      Enum.reduce(reads, {%{}, problems}, fn {key, kind}, {acc, problems} ->
+        case Map.fetch(map, key) do
+          {:ok, value} ->
+            {read, p} = Measurement.read(kind, value, "#{path}.#{key}")
+            {Map.put(acc, key, read), problems ++ p}
+
+          :error ->
+            {acc, problems ++ ["#{path}.#{key}: missing"]}
+        end
+      end)
+
+    {if(problems == [], do: value), problems}
   end
 
   # A request the step made, as the runner captured it: from the browser's network

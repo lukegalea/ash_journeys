@@ -55,6 +55,22 @@ defmodule AshJourneys.Manifest.Step do
       when the runner read the app's spans and found one. A request with no
       `"server"` is evidence that the browser sent it, not that the server
       handled it. Recorded only when the step made such a request.
+    * `retries`: each time the runner had to try again inside the step, in
+      order, as `%{"kind" => "navigation" | "boot", "app" => app, "reason" =>
+      reason}`: a navigation that failed on a network error and was made again
+      (`"navigation"`), or a page reloaded because its app's boot gate did not
+      fire (`"boot"`). A step that needed one is flaky, whatever its status:
+      never evidence, never approvable (`AshJourneys.RunEvidence`). Recorded
+      only when the step retried.
+    * `failure`: for a step that failed or errored, what the page showed when
+      it stopped, `%{"screenshot" => m, "a11y" => m, "url" => m}`, each an
+      `AshJourneys.Manifest.Measurement`: a screenshot written beside the
+      manifest (a `file`), the accessibility snapshot of the whole page (a
+      `text` of region `"page"`) and the page's path. A value the runner could
+      not take is unmeasured with its reason (`no_page` when there was no page
+      to read), so a step that stopped before any page opened still records
+      what it could. Recorded in any run, evidence or not, and only for a step
+      that did not pass.
 
   A run that captures evidence (the manifest's `capture`) adds, for each step it
   ran; each is `nil`, and not written, otherwise:
@@ -88,8 +104,8 @@ defmodule AshJourneys.Manifest.Step do
       "rows" => [id]}`, the audit rows the host found it by, or `"status" =>
       "unmeasured"` with a `"reason"` when the host did not say which rows.
 
-  Only a first attempt is evidence: a step that passed with `attempts` over 1 is
-  flaky (`AshJourneys.RunEvidence`).
+  Only a first attempt is evidence: a step that passed with `attempts` over 1,
+  or with any `retries`, is flaky (`AshJourneys.RunEvidence`).
   """
 
   defstruct [
@@ -105,6 +121,7 @@ defmodule AshJourneys.Manifest.Step do
     :interactions,
     :expectations,
     :audit,
+    :failure,
     attempts: 1,
     span_ids: [],
     figures: [],
@@ -112,7 +129,8 @@ defmodule AshJourneys.Manifest.Step do
     tasks: [],
     shown: [],
     awaits: [],
-    requests: []
+    requests: [],
+    retries: []
   ]
 
   @type status :: :passed | :failed | :errored | :skipped
@@ -149,8 +167,16 @@ defmodule AshJourneys.Manifest.Step do
           expectations: [%{String.t() => term()}] | nil,
           audit: [%{String.t() => term()}] | nil,
           awaits: [%{String.t() => term()}],
-          requests: [%{String.t() => term()}]
+          requests: [%{String.t() => term()}],
+          retries: [%{String.t() => String.t()}],
+          failure: %{String.t() => AshJourneys.Manifest.Measurement.t()} | nil
         }
+
+  @retry_kinds ~w(navigation boot)
+
+  @doc "The kinds of retry a step may record (`retries`)."
+  @spec retry_kinds() :: [String.t()]
+  def retry_kinds, do: @retry_kinds
 
   @doc "The step statuses a manifest may record."
   @spec statuses() :: [status()]

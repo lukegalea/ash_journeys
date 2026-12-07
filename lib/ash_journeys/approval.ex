@@ -14,8 +14,9 @@ defmodule AshJourneys.Approval do
     * it ran the current declaration: its declaration hash and version are those of
       the journey as declared now, in one of the journey's locales;
     * the run passed with no retries, and every declared step is recorded, in order,
-      as the persona the declaration names, passed on its first attempt, with its
-      cursor window;
+      as the persona the declaration names, passed on its first attempt with no
+      retry inside it (`AshJourneys.Manifest.Step`'s `retries`), with its cursor
+      window;
     * a step that expects a trace recorded one: a correlation id and its span ids;
     * a step that submits a form `as:` a binding recorded the record it bound, and
       records no binding it does not declare;
@@ -690,6 +691,9 @@ defmodule AshJourneys.Approval do
         step.status != :passed && "#{step.status}#{if step.error, do: ": " <> step.error}",
         step.attempts != 1 &&
           "took #{step.attempts} attempts; only a pass on the first attempt is approvable",
+        step.retries != [] &&
+          "retried #{retried(step.retries)} inside the step (flaky); only a pass with no " <>
+            "retry is approvable",
         (step.cursor == nil and trace == :recorded) &&
           "recorded no cursor window, so its assertions were not measured",
         traced? && trace_problem(step, trace)
@@ -702,6 +706,13 @@ defmodule AshJourneys.Approval do
       shown_problems(step, ir_step) ++
       awaits_problems(step, ir_step) ++
       requests_problems(step, ir_step) ++ figures_problems(step, ir_step, figures)
+  end
+
+  defp retried(retries) do
+    retries
+    |> Enum.frequencies_by(& &1["kind"])
+    |> Enum.sort()
+    |> Enum.map_join(" and ", fn {kind, n} -> "#{n} #{kind}#{if n == 1, do: "", else: "s"}" end)
   end
 
   # Every `await` of the step is recorded as visible within its bound, and nothing

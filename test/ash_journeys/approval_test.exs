@@ -277,6 +277,18 @@ defmodule AshJourneys.ApprovalTest do
       )
     end
 
+    test "a step that passed after the runner retried a navigation inside it", context do
+      retry = %{"kind" => "navigation", "app" => "main", "reason" => "net::ERR_EMPTY_RESPONSE"}
+      boot = %{"kind" => "boot", "app" => "main", "reason" => "the app did not boot"}
+
+      refuses(
+        context,
+        &Runs.step(&1, "deactivate", fn step -> %{step | retries: [retry, retry, boot]} end),
+        "step deactivate retried 1 boot and 2 navigations inside the step (flaky); only a " <>
+          "pass with no retry is approvable"
+      )
+    end
+
     test "a run from a browser build other than the pinned one", %{root: root, declared: declared} do
       Lock.write!(%Lock{browser: %{name: "chromium", version: "140.0.7339.207"}}, root)
       Runs.write!(root, declared, "ci-1", @journey, "en")
