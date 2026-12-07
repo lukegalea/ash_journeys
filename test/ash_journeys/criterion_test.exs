@@ -34,8 +34,14 @@ defmodule AshJourneys.CriterionTest do
                "version" => 2,
                "journey" => @journey,
                "verdict" => "met",
-               "reasons" => ["en: approved run ci-1 proves it"]
+               "reasons" => ["en: approved run ci-1 proves it"],
+               "proven" => [proof]
              } = entry
+
+      assert proof["run"] == "ci-1"
+      assert proof["locale"] == "en"
+      assert is_integer(proof["journey_version"])
+      assert is_binary(proof["declaration_hash"])
     end
 
     test "a locale with no approved run is insufficient, with the reason", %{opts: opts} do

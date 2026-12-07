@@ -138,8 +138,11 @@ defmodule AshJourneys.Criterion do
   end
 
   @doc """
-  The verdict of one journey criterion: `%{"verdict", "reasons"}`. Takes the
-  options of `entries/2`.
+  The verdict of one journey criterion: `%{"verdict", "reasons"}`, and for a met
+  verdict `"proven"`, one map per locale naming the run, its version, declaration
+  hash, commit, tree and environment that proved it. Entries carry `"proven"` too,
+  so a persisted entry can be compared against the lock as it stands later. Takes
+  the options of `entries/2`.
   """
   @spec verdict(t(), keyword()) :: %{String.t() => term()}
   def verdict(%{"journey" => id} = criterion, opts) do
@@ -205,7 +208,8 @@ defmodule AshJourneys.Criterion do
            "CI job, so nothing says which tree it tested: walk it on the change and approve it"}
 
       tested == tree ->
-        {:ok, "#{locale}: approved run #{manifest.run_id} tested the change's tree"}
+        {:ok, "#{locale}: approved run #{manifest.run_id} tested the change's tree",
+         proof(manifest, locale)}
 
       true ->
         {:error,
@@ -217,7 +221,21 @@ defmodule AshJourneys.Criterion do
 
   # A named journey the change does not touch: the approved run proves it.
   defp on_change(_criterion, _entry, manifest, locale, _opts),
-    do: {:ok, "#{locale}: approved run #{manifest.run_id} proves it"}
+    do: {:ok, "#{locale}: approved run #{manifest.run_id} proves it", proof(manifest, locale)}
+
+  # What the run proved, structured: a persisted entry can be compared against the
+  # lock as it stands later, instead of resting on prose in `reasons`.
+  defp proof(manifest, locale) do
+    %{
+      "run" => manifest.run_id,
+      "journey_version" => manifest.version,
+      "declaration_hash" => manifest.declaration_hash,
+      "commit" => manifest.commit,
+      "tree" => manifest.tree && Map.get(manifest.tree, :id),
+      "locale" => locale,
+      "environment" => to_string(manifest.environment)
+    }
+  end
 
   defp ci_tree(%{tree: tree}) when is_binary(tree), do: tree
   defp ci_tree(_ci), do: nil
@@ -228,7 +246,11 @@ defmodule AshJourneys.Criterion do
   defp fold(id, results) do
     case for({:error, reason} <- results, do: reason) do
       [] when results != [] ->
-        %{"verdict" => "met", "reasons" => for({:ok, reason} <- results, do: reason)}
+        %{
+          "verdict" => "met",
+          "reasons" => for({:ok, reason, _proof} <- results, do: reason),
+          "proven" => for({:ok, _reason, proof} <- results, do: proof)
+        }
 
       [] ->
         %{"verdict" => "insufficient", "reasons" => ["journey #{id} declares no locale"]}
@@ -239,13 +261,18 @@ defmodule AshJourneys.Criterion do
   end
 
   defp entry(criterion, verdict) do
-    %{
+    base = %{
       "id" => criterion["id"],
       "version" => criterion["version"],
       "journey" => criterion["journey"],
       "verdict" => verdict["verdict"],
       "reasons" => verdict["reasons"]
     }
+
+    case verdict do
+      %{"proven" => proven} -> Map.put(base, "proven", proven)
+      _ -> base
+    end
   end
 
   defp touched_reasons(nil), do: %{}
