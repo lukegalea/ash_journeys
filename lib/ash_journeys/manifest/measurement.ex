@@ -13,7 +13,8 @@ defmodule AshJourneys.Manifest.Measurement do
     * **absent**: the run did not capture it (an older run, a run that captures
       nothing, a skipped step);
     * **unmeasured**: the run tried and has no value: the page had no such
-      region, the capture errored, the page did not settle, or the value was
+      region, the capture errored, the page did not settle, there was no page
+      to read (`no_page`: it had closed, or never opened), or the value was
       over the bound (`max_bytes/0`). An unmeasured value is never an empty one;
     * **empty**: measured, and there was nothing: a region with no text, a data
       model with no records.
@@ -32,7 +33,11 @@ defmodule AshJourneys.Manifest.Measurement do
       `%{"status" => "measured", "surface_id" => id, "value" => json,
       "redacted" => n}`: the records, cells and counts the server sent;
     * `url`: the page the persona was on, `%{"status" => "measured", "path" =>
-      path}`, its path and query only (never a host).
+      path}`, its path and query only (never a host);
+    * `file`: a file the run wrote beside the manifest, such as the screenshot
+      of a step that did not pass, `%{"status" => "measured", "file" => name,
+      "sha256" => digest}`: its name in the run's directory and the SHA-256 of
+      its bytes.
 
   `redacted` counts the token-shaped values `redact/1` replaced before the
   value was written. A measured value never holds one (`secrets/1`): a manifest
@@ -49,7 +54,7 @@ defmodule AshJourneys.Manifest.Measurement do
 
   @max_bytes 262_144
   @max_detail 1_000
-  @reasons ~w(too_large errored unsettled no_surface not_recorded)
+  @reasons ~w(too_large errored unsettled no_surface not_recorded no_page)
   @regions ~w(surface page dialog table row form section)
   @redacted "[redacted]"
 
@@ -57,7 +62,7 @@ defmodule AshJourneys.Manifest.Measurement do
   @type t :: %{String.t() => term()}
 
   @typedoc "What a measurement is of."
-  @type kind :: :text | :data_model | :url
+  @type kind :: :text | :data_model | :url | :file
 
   @typedoc "How a reader takes a measurement (see the moduledoc)."
   @type presence :: :absent | :unmeasured | :empty | :measured
@@ -127,6 +132,19 @@ defmodule AshJourneys.Manifest.Measurement do
         "value" => value,
         "redacted" => count
       }
+  end
+
+  @doc """
+  A measured file named `name`, written beside the manifest, whose bytes are
+  `bytes`: its name and their SHA-256.
+  """
+  @spec file(String.t(), binary()) :: t()
+  def file(name, bytes) when is_binary(name) and is_binary(bytes) do
+    %{
+      "status" => "measured",
+      "file" => name,
+      "sha256" => :crypto.hash(:sha256, bytes) |> Base.encode16(case: :lower)
+    }
   end
 
   @doc "A measured page path: the path and query of `url`, never its host."
@@ -323,6 +341,26 @@ defmodule AshJourneys.Manifest.Measurement do
           "/" <> _ = page -> secret_problems(page, "#{path}.path")
           other -> ["#{path}.path: expected a path starting with /, got #{inspect(other)}"]
         end
+
+    result(map, problems)
+  end
+
+  def read(:file, %{"status" => "measured"} = map, path) do
+    problems =
+      unknown(map, ~w(status file sha256), path) ++
+        case map["file"] do
+          name when is_binary(name) and name != "" ->
+            if Path.basename(name) == name,
+              do: [],
+              else: ["#{path}.file: expected a file name, got #{inspect(name)}"]
+
+          other ->
+            ["#{path}.file: expected a file name, got #{inspect(other)}"]
+        end ++
+        if(is_binary(map["sha256"]) and map["sha256"] =~ ~r/\A[0-9a-f]{64}\z/,
+          do: [],
+          else: ["#{path}.sha256: expected a SHA-256 digest, got #{inspect(map["sha256"])}"]
+        )
 
     result(map, problems)
   end

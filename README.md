@@ -401,6 +401,14 @@ records, for each step, whether that step's part of the tour was played on the p
 and pointed at the element the step acted on (`tour_checked`). A run that does not
 check tours writes no such key.
 
+A step that did not pass records what the page showed when it stopped
+(`failure`): a screenshot written beside the manifest, the whole page's
+accessibility snapshot and its path, each measured or unmeasured with its reason
+(`no_page` when there was no page to read), in every run. A step inside which
+the runner had to try again (a navigation made again after a network error, a
+page reloaded because its app did not boot) records each retry (`retries`), and
+is flaky whatever its status.
+
 Name the modules that declare journeys:
 
 ```elixir
@@ -500,9 +508,10 @@ measured value over the bound, or with a token-shaped value left in one, does no
 read. An `:operated` run captures nothing.
 
 `AshJourneys.RunEvidence.classify/1` says whether a run is evidence and why not:
-only a first attempt (no retry, no step with more than one attempt) from a known,
-clean tree that captured is. A step that passed on a later attempt is `:flaky`,
-with its attempt, and is never in `evidence_steps/1`. A host keeps every run,
+only a first attempt (no retry, no step with more than one attempt or a retry
+inside it) from a known, clean tree that captured is. A step that passed on a
+later attempt, or after a retry inside it, is `:flaky`, with its attempt and its
+retries, and is never in `evidence_steps/1`. A host keeps every run,
 evidence or not, in an `AshJourneys.RunStore`: one record per run id, journey,
 locale and attempt, a second refused, the manifest and figures stored as
 immutable versions and read back by digest. Approval for documentation is not
