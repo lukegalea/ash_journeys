@@ -54,6 +54,10 @@ defmodule AshJourneys.Approval do
   re-shooting an unchanged journey then changes no committed file. A run that
   resolved any text differently is approved whole instead. Approval never
   mixes figures from two runs, and never records a hash its files do not have.
+
+  Each result `approve/4` returns also carries the candidate's manifest and its
+  directory in the run, so a caller can record the run further after the
+  approval (`AshJourneys.Publish` does).
   """
 
   alias AshJourneys.{CiJob, Info, Json, L10n, Lock, Manifest, Pending, Purpose, Raster, Run}
@@ -72,7 +76,9 @@ defmodule AshJourneys.Approval do
           journey: String.t(),
           locale: String.t(),
           outcome: :approved | :kept,
-          figures: [{String.t(), comparison()}]
+          figures: [{String.t(), comparison()}],
+          manifest: Manifest.t(),
+          dir: Path.t()
         }
 
   @doc """
@@ -106,7 +112,13 @@ defmodule AshJourneys.Approval do
          run: run_id,
          ci: ci,
          pinned: if(lock.browser, do: nil, else: build),
-         results: Enum.map(results, &Map.drop(&1, [:candidate]))
+         results:
+           Enum.map(
+             results,
+             &(Map.drop(&1, [:candidate])
+               |> Map.put(:manifest, &1.candidate.manifest)
+               |> Map.put(:dir, &1.candidate.dir))
+           )
        }}
     end
   end

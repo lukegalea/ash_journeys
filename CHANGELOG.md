@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- `mix ash_journeys.approve` can record what it approved (`AshJourneys.Publish`): with
+  `config :ash_journeys, evidence_sink:` and/or `figure_store:` set, the sink records each approved
+  and kept run (`AshJourneys.EvidenceSink`), and the store archives each approved run's figures by
+  digest, read from what was published (`AshJourneys.FigureStore`). A run a sink already holds
+  counts as recorded, so approving an unchanged run again passes; a recording that fails fails the
+  task after the approval, leaving the published files and the lock in place for a safe rerun.
+  Directory-backed implementations ship in the package
+  (`AshJourneys.EvidenceSink.Directory`, `AshJourneys.FigureStore.Directory`), writing under
+  `config :ash_journeys, evidence_root:` (by default `priv/journeys/evidence/`). With neither key
+  set nothing is recorded. An approval's results now also carry each candidate's manifest and its
+  directory in the run.
 - A run manifest's step records `retries`: each time the runner tried again inside the step (a
   navigation made again after a network error, a page reloaded because its app did not boot). A step
   with any is flaky: `AshJourneys.RunEvidence` classes it `:flaky` (or `:retried` when it failed), the

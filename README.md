@@ -515,7 +515,46 @@ retries, and is never in `evidence_steps/1`. A host keeps every run,
 evidence or not, in an `AshJourneys.RunStore`: one record per run id, journey,
 locale and attempt, a second refused, the manifest and figures stored as
 immutable versions and read back by digest. Approval for documentation is not
-changed by any of this.
+changed by any of this; the runner or CI feeds the store
+(`c:AshJourneys.RunStore.put/2`), approval never does.
+
+### Recording evidence and figures
+
+`mix ash_journeys.approve` can also record what it approved. Configure the sink
+and the store a host implements:
+
+```elixir
+config :ash_journeys, evidence_sink: MyApp.Evidence,
+                      figure_store: MyApp.Figures
+```
+
+`AshJourneys.Publish` then runs after every approval. The sink records each run
+the approval accepted, approved or kept, with the manifest it accepted, the
+journey's IR, the run's outcome and `AshJourneys.RunEvidence.classify/1`'s
+verdict. The store archives each approved run's figures, reading their bytes
+from `priv/journeys/`, never from the run's candidate directory, so it hashes
+exactly what the lock records. A kept run records evidence but archives
+nothing: the approved run's figures are already in the store. A sink that
+already holds a run answers `{:error, {:already_recorded, _}}`, which counts as
+recorded, so approving an unchanged run again passes; sinks and stores must be
+idempotent, and never rewrite stored bytes. Never record evidence from a run
+approval did not accept, and never archive figures from anything but the
+approved directory. When recording fails, the approval is not rolled back: the
+task fails, the published files and the lock stay, and running it again is safe.
+
+This package ships directory-backed defaults,
+`AshJourneys.EvidenceSink.Directory` and `AshJourneys.FigureStore.Directory`.
+Both write under `config :ash_journeys, evidence_root:` (by default
+`priv/journeys/evidence/`): the sink at
+`runs/<journey>/<locale>/<manifest sha256>/`, holding the manifest's exact
+bytes beside an `evidence.json` that records `RunEvidence.classify/1`'s
+verdict, the run's outcome and the manifest format; the store at
+`figures/<file sha256>`. The sink records the verdict whatever it is: a run
+that is not evidence is recorded too, with `evidence?: false` and its reasons
+in `evidence.json` — kept for diagnosis, and a consumer reads only what is
+marked `evidence?: true` as evidence. Already-recorded runs and figures are
+never written again. Without the sink and the store configured, approval
+records nothing, exactly as before.
 
 ## Operated runs
 
