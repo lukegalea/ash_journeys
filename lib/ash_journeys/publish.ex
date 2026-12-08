@@ -97,8 +97,6 @@ defmodule AshJourneys.Publish do
       manifest = result.manifest
 
       opts = [
-        journey: result.journey,
-        locale: result.locale,
         outcome: result.outcome,
         evidence: RunEvidence.classify(manifest)
       ]

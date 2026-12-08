@@ -31,8 +31,6 @@ defmodule AshJourneys.EvidenceSinkDirectoryTest do
 
   defp record(declared, manifest, outcome \\ :approved) do
     Directory.record(manifest, declared[@journey].ir,
-      journey: @journey,
-      locale: "en",
       outcome: outcome,
       evidence: RunEvidence.classify(manifest)
     )
@@ -110,15 +108,56 @@ defmodule AshJourneys.EvidenceSinkDirectoryTest do
     assert File.read!(Path.join(dir, Manifest.file_name())) == "tampered"
   end
 
-  test "refuses a manifest that is not evidence, writing nothing", %{
+  test "records a manifest that is not evidence, with its verdict and reasons", %{
     root: root,
     declared: declared
   } do
     retried = manifest(declared, "ci-1", &%{&1 | retries: 1})
 
-    assert {:error, {:not_evidence, reasons}} = record(declared, retried)
-    assert Enum.any?(reasons, &match?({:retried, _}, &1))
+    assert :ok = record(declared, retried)
+
+    dir = run_dir(root, retried)
+    assert File.read!(Path.join(dir, Manifest.file_name())) == Manifest.encode(retried)
+    assert File.read!(Path.join(dir, "evidence.json")) == evidence_json(retried, :approved)
+
+    assert %{"evidence?" => false, "reasons" => reasons} =
+             dir |> Path.join("evidence.json") |> File.read!() |> Jason.decode!()
+
+    assert Enum.any?(reasons, &(&1["code"] == "retried"))
+  end
+
+  test "refuses a manifest whose journey or locale cannot form a safe path", %{
+    root: root,
+    declared: declared
+  } do
+    assert {:error, {:bad_name, %{journey: "../escape", locale: "en"}}} =
+             record(declared, manifest(declared, "ci-1", &%{&1 | journey: "../escape"}))
+
+    assert {:error, {:bad_name, %{journey: @journey, locale: "en/../fr"}}} =
+             record(declared, manifest(declared, "ci-1", &%{&1 | locale: "en/../fr"}))
+
     refute File.exists?(Path.join(root, "evidence"))
+  end
+
+  test "completes a record whose evidence.json was lost, without rewriting the manifest", %{
+    root: root,
+    declared: declared
+  } do
+    manifest = manifest(declared, "ci-1")
+    assert :ok = record(declared, manifest)
+
+    dir = run_dir(root, manifest)
+    path = Path.join(dir, Manifest.file_name())
+    stat = File.stat!(path, time: :posix)
+    File.rm!(Path.join(dir, "evidence.json"))
+
+    assert :ok = record(declared, manifest, :kept)
+    assert File.read!(path) == Manifest.encode(manifest)
+    assert File.stat!(path, time: :posix) == stat
+    assert File.read!(Path.join(dir, "evidence.json")) == evidence_json(manifest, :kept)
+
+    # Both files are there now: recording again writes nothing.
+    assert {:error, {:already_recorded, ^dir}} = record(declared, manifest, :kept)
   end
 
   test "writes under priv/journeys/evidence when no root is configured", %{

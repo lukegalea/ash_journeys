@@ -272,8 +272,8 @@ defmodule Mix.Tasks.AshJourneysTasksTest do
       message = output()
       assert message =~ "  approved #{@journey} en"
       assert message =~ "    evidence: recorded"
-      assert message =~ "    deactivate.deactivated: figures/"
-      assert message =~ "    find_the_person.people: figures/"
+      assert message =~ ~r"    deactivate\.deactivated: [0-9a-f]{64}"
+      assert message =~ ~r"    find_the_person\.people: [0-9a-f]{64}"
 
       assert {:ok, %{journeys: %{@journey => %{"en" => entry}}}} = Lock.read(root)
 
@@ -294,12 +294,34 @@ defmodule Mix.Tasks.AshJourneysTasksTest do
       assert File.read!(stored) == File.read!(published)
 
       # The same run again: kept, and the sink already holds it, so it still
-      # passes. A kept run archives no figures.
+      # passes. A kept run archives no figures: no figure line carries a digest.
       Mix.Task.rerun("ash_journeys.approve", ["ci-1"])
       message = output()
       assert message =~ "  kept #{@journey} en"
       assert message =~ "    evidence: recorded"
-      refute message =~ "figures/"
+      refute message =~ ~r"deactivate\.deactivated: [0-9a-f]{64}"
+    end
+
+    test "rerunning a recorded run whose evidence.json was lost completes the record", %{
+      root: root,
+      declared: declared
+    } do
+      Runs.write!(root, declared, "ci-1", @journey, "en", edit: capturing())
+      Mix.Task.rerun("ash_journeys.approve", ["ci-1"])
+      output()
+
+      assert {:ok, %{journeys: %{@journey => %{"en" => entry}}}} = Lock.read(root)
+
+      evidence_dir = Path.join([root, "evidence", "runs", @journey, "en", entry.manifest_sha256])
+      File.rm!(Path.join(evidence_dir, "evidence.json"))
+
+      Mix.Task.rerun("ash_journeys.approve", ["ci-1"])
+      message = output()
+      assert message =~ "  kept #{@journey} en"
+      assert message =~ "    evidence: recorded"
+
+      assert %{"outcome" => "kept"} =
+               evidence_dir |> Path.join("evidence.json") |> File.read!() |> Jason.decode!()
     end
 
     test "a recording failure fails the task after the approval, which stays in place", %{

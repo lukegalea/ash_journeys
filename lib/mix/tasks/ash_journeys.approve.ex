@@ -176,7 +176,7 @@ defmodule Mix.Tasks.AshJourneys.Approve do
       refs ->
         for {key, answer} <- Enum.sort(refs) do
           case answer do
-            {:ok, ref} -> "    #{key}: figures/#{ref}"
+            {:ok, ref} -> "    #{key}: #{ref}"
             {:error, reason} -> "    #{key}: not archived: #{inspect(reason)}"
           end
         end

@@ -14,10 +14,9 @@ defmodule AshJourneys.FigureStore.Directory do
 
   @behaviour AshJourneys.FigureStore
 
-  alias AshJourneys.{FigureStore, Json}
+  alias AshJourneys.{FigureStore, Json, Publish.StoredFile}
 
   @meta ~w(journey locale run step figure)a
-  @default_root Path.join("priv/journeys", "evidence")
 
   @impl true
   @spec put(binary(), FigureStore.meta()) :: {:ok, String.t()} | {:error, term()}
@@ -26,17 +25,17 @@ defmodule AshJourneys.FigureStore.Directory do
 
     if missing == [] do
       ref = Json.sha256(bytes)
-      path = Path.join([root(), "figures", ref])
+      path = Path.join([StoredFile.root(), "figures", ref])
 
       # Content-addressed: what is there is what would be written.
       if File.exists?(path) do
         {:ok, ref}
       else
         with :ok <- File.mkdir_p(Path.dirname(path)),
-             :ok <- atomic(path, bytes) do
+             :ok <- StoredFile.atomic(path, bytes) do
           {:ok, ref}
         else
-          {:error, reason} -> {:error, {:write, relative(path), reason}}
+          {:error, reason} -> {:error, {:write, StoredFile.relative(path), reason}}
         end
       end
     else
@@ -48,32 +47,15 @@ defmodule AshJourneys.FigureStore.Directory do
   @spec fetch(String.t()) :: {:ok, binary()} | {:error, :not_found | term()}
   def fetch(ref) do
     if Json.sha256?(ref) do
-      path = Path.join([root(), "figures", ref])
+      path = Path.join([StoredFile.root(), "figures", ref])
 
       case File.read(path) do
         {:ok, bytes} -> {:ok, bytes}
         {:error, :enoent} -> {:error, :not_found}
-        {:error, reason} -> {:error, {:read, relative(path), reason}}
+        {:error, reason} -> {:error, {:read, StoredFile.relative(path), reason}}
       end
     else
       {:error, {:bad_ref, ref}}
     end
   end
-
-  defp root, do: Application.get_env(:ash_journeys, :evidence_root, @default_root)
-
-  defp atomic(path, bytes) do
-    tmp = "#{path}.#{System.unique_integer([:positive])}.tmp"
-
-    with :ok <- File.write(tmp, bytes),
-         :ok <- File.rename(tmp, path) do
-      :ok
-    else
-      {:error, reason} ->
-        File.rm(tmp)
-        {:error, {:write, relative(path), reason}}
-    end
-  end
-
-  defp relative(path), do: Path.relative_to(path, root())
 end

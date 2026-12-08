@@ -549,9 +549,12 @@ Both write under `config :ash_journeys, evidence_root:` (by default
 `runs/<journey>/<locale>/<manifest sha256>/`, holding the manifest's exact
 bytes beside an `evidence.json` that records `RunEvidence.classify/1`'s
 verdict, the run's outcome and the manifest format; the store at
-`figures/<file sha256>`. A manifest that is not evidence is refused, and
-already-recorded runs and figures are never written again. Without the sink
-and the store configured, approval records nothing, exactly as before.
+`figures/<file sha256>`. The sink records the verdict whatever it is: a run
+that is not evidence is recorded too, with `evidence?: false` and its reasons
+in `evidence.json` — kept for diagnosis, and a consumer reads only what is
+marked `evidence?: true` as evidence. Already-recorded runs and figures are
+never written again. Without the sink and the store configured, approval
+records nothing, exactly as before.
 
 ## Operated runs
 

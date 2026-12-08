@@ -23,7 +23,8 @@ defmodule AshJourneys do
     * `AshJourneys.Info` reads a module's journeys, and `AshJourneys.Ir` turns one
       into JSON data with an RFC 8785 content hash.
     * `AshJourneys.Preflight` is the start-of-run check a runner makes first.
-    * `AshJourneys.Manifest` is what a run records, and `AshJourneys.Run` where it
+    * `AshJourneys.Manifest` is what a run records, and `AshJourneys.Run` where
+      the runner writes it.
     * `AshJourneys.Approval` publishes a passing run to
       `priv/journeys/`, `AshJourneys.Publish` records it with the host's
       evidence sink and figure store, `AshJourneys.Lock` records which run

@@ -73,11 +73,11 @@ defmodule AshJourneys.PublishTest do
     assert [%{outcome: :approved, evidence: :recorded, figure_refs: refs}] = report.results
     manifest = hd(report.results).manifest
 
-    # The sink saw the candidate manifest and the journey's IR, once.
+    # The sink saw the candidate manifest and the journey's IR, once. It reads
+    # the journey and locale from the manifest, so the opts carry only the
+    # outcome and the classification.
     assert_received {:record, ^manifest, ir, opts}
     assert ir == declared[@journey].ir
-    assert Keyword.fetch!(opts, :journey) == @journey
-    assert Keyword.fetch!(opts, :locale) == "en"
     assert Keyword.fetch!(opts, :outcome) == :approved
     assert Keyword.fetch!(opts, :evidence) == RunEvidence.classify(manifest)
     refute_received {:record, _, _, _}
