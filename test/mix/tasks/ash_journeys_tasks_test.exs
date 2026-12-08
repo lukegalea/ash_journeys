@@ -234,4 +234,93 @@ defmodule Mix.Tasks.AshJourneysTasksTest do
     assert message =~ "unrecorded  #{@journey} en: CI provenance unrecorded"
     refute message =~ "current"
   end
+
+  describe "with an evidence sink and a figure store configured" do
+    setup %{root: root} do
+      Application.put_env(:ash_journeys, :evidence_sink, AshJourneys.EvidenceSink.Directory)
+      Application.put_env(:ash_journeys, :figure_store, AshJourneys.FigureStore.Directory)
+      Application.put_env(:ash_journeys, :evidence_root, Path.join(root, "evidence"))
+
+      on_exit(fn ->
+        Application.delete_env(:ash_journeys, :evidence_sink)
+        Application.delete_env(:ash_journeys, :figure_store)
+        Application.delete_env(:ash_journeys, :evidence_root)
+      end)
+
+      :ok
+    end
+
+    # A run that captured evidence, from a known clean tree: the directory sink
+    # records it (`AshJourneys.RunEvidence.classify/1`).
+    defp capturing do
+      fn manifest ->
+        %{
+          manifest
+          | capture: ~w(a11y url),
+            tree: %{commit: Runs.commit(), id: Runs.tree(), clean: true}
+        }
+      end
+    end
+
+    test "approve records the run, archives its figures, and rerunning passes", %{
+      root: root,
+      declared: declared
+    } do
+      Runs.write!(root, declared, "ci-1", @journey, "en", edit: capturing())
+
+      Mix.Task.rerun("ash_journeys.approve", ["ci-1"])
+      message = output()
+      assert message =~ "  approved #{@journey} en"
+      assert message =~ "    evidence: recorded"
+      assert message =~ "    deactivate.deactivated: figures/"
+      assert message =~ "    find_the_person.people: figures/"
+
+      assert {:ok, %{journeys: %{@journey => %{"en" => entry}}}} = Lock.read(root)
+
+      evidence_dir = Path.join([root, "evidence", "runs", @journey, "en", entry.manifest_sha256])
+      assert File.exists?(Path.join(evidence_dir, "manifest.json"))
+      assert File.exists?(Path.join(evidence_dir, "evidence.json"))
+
+      published = Path.join(root, "priv/journeys/en/#{@journey}/deactivate.deactivated.png")
+
+      stored =
+        Path.join([
+          root,
+          "evidence",
+          "figures",
+          entry.figures["deactivate.deactivated"].file_sha256
+        ])
+
+      assert File.read!(stored) == File.read!(published)
+
+      # The same run again: kept, and the sink already holds it, so it still
+      # passes. A kept run archives no figures.
+      Mix.Task.rerun("ash_journeys.approve", ["ci-1"])
+      message = output()
+      assert message =~ "  kept #{@journey} en"
+      assert message =~ "    evidence: recorded"
+      refute message =~ "figures/"
+    end
+
+    test "a recording failure fails the task after the approval, which stays in place", %{
+      root: root,
+      declared: declared
+    } do
+      Application.put_env(:ash_journeys, :evidence_sink, Mix.Tasks.AshJourneysTasksTest.DownSink)
+      Runs.write!(root, declared, "ci-1", @journey, "en", edit: capturing())
+
+      error = assert_raise Mix.Error, fn -> Mix.Task.rerun("ash_journeys.approve", ["ci-1"]) end
+      assert error.message =~ "run ci-1 is approved, but recording its evidence failed"
+      assert error.message =~ "journey #{@journey} (en): the evidence sink did not record"
+      assert File.exists?(Path.join(root, "priv/journeys/en/#{@journey}/manifest.json"))
+    end
+  end
+end
+
+defmodule Mix.Tasks.AshJourneysTasksTest.DownSink do
+  @moduledoc false
+  @behaviour AshJourneys.EvidenceSink
+
+  @impl true
+  def record(_manifest, _ir, _opts), do: {:error, {:sink_down, "cannot write"}}
 end

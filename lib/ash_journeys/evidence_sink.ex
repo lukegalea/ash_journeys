@@ -12,6 +12,10 @@ defmodule AshJourneys.EvidenceSink do
   journey's IR (`AshJourneys.Ir`), which carries the declaration hash and metadata.
   `opts` carries the run's context, as `c:AshJourneys.World.seed/2`'s does: the tenant
   it ran in, say, which the manifest does not record.
+
+  A sink must be idempotent: for a run it already holds it records nothing again
+  and answers `{:error, {:already_recorded, info}}`. A caller counts that answer as
+  recorded — `AshJourneys.Publish` does, so approving an unchanged run again passes.
   """
   @callback record(manifest :: map(), ir :: AshJourneys.Ir.t(), opts :: keyword()) ::
               :ok | {:error, term()}

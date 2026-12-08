@@ -38,6 +38,16 @@ defmodule Mix.Tasks.AshJourneys.Approve do
   step of the main persona on a surface records `tour_checked: true`. Set it in a
   project whose journey runs check tours.
 
+  With `config :ash_journeys, evidence_sink:` or `config :ash_journeys,
+  figure_store:` set, the approval then records the run (`AshJourneys.Publish`):
+  the sink records each approved and kept run (`AshJourneys.EvidenceSink`), and
+  the store archives each approved run's figures by digest, reading their bytes
+  from what was published (`AshJourneys.FigureStore`). A run a sink already holds
+  counts as recorded, so running the task again over an unchanged run passes.
+  When recording fails, the task fails after the approval: the published files
+  and the lock stay written, and running the task again is safe. With neither
+  key set, nothing is recorded.
+
   When `config :ash_journeys, manuals: [...]` names manuals, it then lists each
   manual and locale whose PDF the approval made stale
   (`AshJourneys.Manual.Lock.stale/3`): it does not render them. Run
@@ -46,7 +56,7 @@ defmodule Mix.Tasks.AshJourneys.Approve do
 
   use Mix.Task
 
-  alias AshJourneys.{Approval, CiJob}
+  alias AshJourneys.{Approval, CiJob, Publish}
 
   @impl true
   def run(args) do
@@ -72,13 +82,22 @@ defmodule Mix.Tasks.AshJourneys.Approve do
 
     tours = Application.get_env(:ash_journeys, :tours, false) == true
 
-    case Approval.approve(File.cwd!(), run_id, declared,
+    case Publish.approve(File.cwd!(), run_id, declared,
            ci: &CiJob.fetch(&1, &2, job),
            tours: tours
          ) do
       {:ok, report} ->
         Mix.shell().info(format(report))
         stale_manuals(File.cwd!())
+
+      {:error, %{report: report, problems: problems}} ->
+        Mix.shell().info(format(report))
+
+        Mix.AshJourneys.refuse!(
+          "ash_journeys.approve: run #{run_id} is approved, but recording its evidence failed; " <>
+            "the published files and the lock are in place, and running the task again is safe",
+          problems
+        )
 
       {:error, problems} ->
         Mix.AshJourneys.refuse!("ash_journeys.approve: run #{run_id} is not approvable", problems)
@@ -124,10 +143,12 @@ defmodule Mix.Tasks.AshJourneys.Approve do
 
     lines =
       Enum.flat_map(report.results, fn result ->
-        [
-          "  #{result.outcome} #{result.journey} #{result.locale}"
-          | Mix.AshJourneys.figure_lines(result.figures)
-        ]
+        List.flatten([
+          "  #{result.outcome} #{result.journey} #{result.locale}",
+          evidence_lines(result),
+          Mix.AshJourneys.figure_lines(result.figures),
+          figure_ref_lines(result)
+        ])
       end)
 
     ci =
@@ -135,5 +156,30 @@ defmodule Mix.Tasks.AshJourneys.Approve do
         "#{report.ci.attempt}, tree #{report.ci.tree}"
 
     Enum.join(["ash_journeys.approve: run #{report.run}", "  " <> ci | pinned ++ lines], "\n")
+  end
+
+  # What the evidence sink made of the run, when one is configured.
+  defp evidence_lines(result) do
+    case result[:evidence] do
+      nil -> []
+      :recorded -> ["    evidence: recorded"]
+      {:error, reason} -> ["    evidence: not recorded: #{inspect(reason)}"]
+    end
+  end
+
+  # The reference each archived figure got, when a figure store is configured.
+  defp figure_ref_lines(result) do
+    case result[:figure_refs] do
+      nil ->
+        []
+
+      refs ->
+        for {key, answer} <- Enum.sort(refs) do
+          case answer do
+            {:ok, ref} -> "    #{key}: figures/#{ref}"
+            {:error, reason} -> "    #{key}: not archived: #{inspect(reason)}"
+          end
+        end
+    end
   end
 end

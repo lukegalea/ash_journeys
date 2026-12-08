@@ -41,7 +41,12 @@
 - A captured value is an `AshJourneys.Manifest.Measurement`. Record a value you could not take as `Measurement.unmeasured/2` with its reason, never as an empty value; read one with `Measurement.presence/1`, and treat `:absent`, `:unmeasured` and `:empty` as unknown, never as a pass.
 - Build measurements with `Measurement.text/2`, `data_model/2` and `url/1`: they redact token-shaped values and record a value over the bound as `too_large` instead of cutting it.
 - Ask `AshJourneys.RunEvidence.classify/1` whether a run is evidence. Only a first attempt from a known, clean tree that captured is; read only `evidence_steps/1`.
-- An `AshJourneys.RunStore` keeps every run once per `RunEvidence.key/1` and refuses a second; it never overwrites a stored version.
+- An `AshJourneys.RunStore` keeps every run once per `RunEvidence.key/1` and refuses a second; it never overwrites a stored version. It is fed by the runner or CI, never by approval: `AshJourneys.Publish` handles only the runs approval accepted.
+- Configure `config :ash_journeys, evidence_sink:` and/or `config :ash_journeys, figure_store:`, and `mix ash_journeys.approve` records what it approved through `AshJourneys.Publish`: the sink records every accepted run, approved or kept, with `RunEvidence.classify/1`'s verdict; the store archives each approved run's figures by digest, reading their bytes from `priv/journeys/`, never from the run's candidate directory, so it hashes exactly what the lock records. With neither key set, approval records nothing.
+- A kept run records evidence (the run happened) but archives no figures: the approved run's figures are already in the store.
+- A sink or store must be idempotent. A sink answers `{:error, {:already_recorded, _}}` for a run it already holds, which counts as recorded, so approving an unchanged run again passes; neither sink nor store ever rewrites stored bytes.
+- Never record evidence from a run approval did not accept, and never archive a figure from anything but the approved directory: a store must hash what the lock records, not what a run captured.
+- This package ships directory-backed defaults, `AshJourneys.EvidenceSink.Directory` and `AshJourneys.FigureStore.Directory`: under `config :ash_journeys, evidence_root:` (by default `priv/journeys/evidence/`), the sink at `runs/<journey>/<locale>/<manifest sha256>/` (the manifest's exact bytes beside an `evidence.json` with the classification), the store at `figures/<file sha256>`.
 
 ## Operated runs
 
