@@ -27,6 +27,10 @@ defmodule Mix.Tasks.AshJourneys.Approve do
   than the current one, a run in a locale other than the source one whose texts are
   in the source language (naming them), or a run from a browser build other than
   the one the lock pins. The first approval into an empty lock pins the build the run used.
+  A journey a host proves outside this walk
+  (`config :ash_journeys, outside_the_ci_walk:`,
+  `AshJourneys.Lock.outside_the_ci_walk?/1`) is approved on whatever build its run
+  used, and its lock entry records it; the pin still governs every other journey.
 
   A journey whose approved run already proves the same declaration, with every
   figure's raster the same within the lock's tolerance, is kept as it is.

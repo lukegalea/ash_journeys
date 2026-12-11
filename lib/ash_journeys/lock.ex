@@ -44,6 +44,11 @@ defmodule AshJourneys.Lock do
       unrecorded"): it proves nothing until a run from CI is approved again. A
       format 1 lock, which had no `ci`, reads with every entry unrecorded, and is
       written back as format 2.
+    * Journeys a host names in `config :ash_journeys, outside_the_ci_walk:` are
+      proved by another transport than the CI browser walk that pins the build
+      (a headless walk in `mix test`, say). Their entries record the build their
+      run actually used, and the pin never reads them stale
+      (`outside_the_ci_walk?/1`).
     * `tolerance` bounds the raster difference `approve` and `impact` treat as no
       change (`AshJourneys.Raster.within?/2`): the corner anti-aliasing wobble a
       long-lived page can show. It decides only whether a figure changed for
@@ -100,6 +105,21 @@ defmodule AshJourneys.Lock do
   @doc "The tolerance an empty lock starts with."
   @spec default_tolerance() :: AshJourneys.Raster.tolerance()
   def default_tolerance, do: @tolerance
+
+  @doc """
+  Whether journey `id` is proved outside the CI browser walk: the host names it in
+  `config :ash_journeys, outside_the_ci_walk: [journey ids]`. Such a journey's
+  approved run comes from another transport than the walk that pins the build, so
+  the pin does not govern it: `AshJourneys.Approval.approve/4` takes its run on any
+  build and records the one it used, and `verify/6` never reads its entry stale for
+  the build.
+  """
+  @spec outside_the_ci_walk?(String.t()) :: boolean()
+  def outside_the_ci_walk?(id) do
+    Application.get_env(:ash_journeys, :outside_the_ci_walk, [])
+    |> List.wrap()
+    |> Enum.any?(&(to_string(&1) == id))
+  end
 
   @doc "The lock file's path under the project root `root`."
   @spec path(Path.t()) :: Path.t()
@@ -254,7 +274,9 @@ defmodule AshJourneys.Lock do
     * `:unapproved` when the lock names none;
     * `:stale` when the declaration's hash is not the one approved, or the run is
       from another browser build than the one the lock pins (after the pin moves,
-      every journey needs a run on the new build);
+      every journey needs a run on the new build). The build never reads a journey
+      stale that the host proves outside the CI walk
+      (`outside_the_ci_walk?/1`), whose approved run comes from another transport;
     * `:unrecorded` when the lock records no CI job for the run ("CI provenance
       unrecorded"): nothing says it passed CI on its first attempt
       (`AshJourneys.CiJob`);
@@ -277,7 +299,7 @@ defmodule AshJourneys.Lock do
 
     with :ok <- documentation(journey),
          {:ok, entry} <- entry(lock, id, locale),
-         :ok <- current(entry, hash, lock),
+         :ok <- current(entry, hash, lock, outside_the_ci_walk?(id)),
          :ok <- ci(entry),
          {:ok, manifest} <- approved_manifest(dir, entry),
          :ok <- consistent(entry, manifest, id, locale),
@@ -302,20 +324,23 @@ defmodule AshJourneys.Lock do
     end
   end
 
-  defp current(%{hash: approved}, hash, _lock) when approved != hash,
+  defp current(%{hash: approved}, hash, _lock, _outside?) when approved != hash,
     do:
       {:error, :stale,
        ["stale; the approved run proves #{short(approved)}, the declaration is #{short(hash)}"]}
 
-  defp current(%{browser: build}, _hash, %{browser: pinned}) when build != pinned,
-    do:
-      {:error, :stale,
-       [
-         "stale; the approved run is from #{describe(build)}, but the lock pins #{describe(pinned)}; " <>
-           "run it on the pinned build and approve it again"
-       ]}
+  # The build pin is the CI browser walk's: a journey proved outside it
+  # (`outside_the_ci_walk?/1`) is never stale for the build.
+  defp current(%{browser: build}, _hash, %{browser: pinned}, outside?)
+       when build != pinned and not outside?,
+       do:
+         {:error, :stale,
+          [
+            "stale; the approved run is from #{describe(build)}, but the lock pins #{describe(pinned)}; " <>
+              "run it on the pinned build and approve it again"
+          ]}
 
-  defp current(_entry, _hash, _lock), do: :ok
+  defp current(_entry, _hash, _lock, _outside?), do: :ok
 
   defp ci(%{ci: nil, run: run}),
     do: {:error, :unrecorded, AshJourneys.CiJob.problems(nil, run)}

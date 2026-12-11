@@ -10,7 +10,12 @@ defmodule Mix.Tasks.AshJourneys.Lock do
 
     * `current`: the approved run proves this declaration;
     * `stale`: the declaration changed after its run was approved, or the run is
-      from another browser build than the one the lock pins;
+      from another browser build than the one the lock pins. The build never
+      reads a journey stale that the host proves outside the CI walk
+      (`config :ash_journeys, outside_the_ci_walk:`,
+      `AshJourneys.Lock.outside_the_ci_walk?/1`), so a mixed walk — browser
+      journeys and headless ones — passes `--check` once each journey is
+      approved from its own transport;
     * `altered`: an approved file, or the lock entry, is not what approval wrote;
     * `drifted`: the journey's text or a label no longer resolves to what the run
       recorded;

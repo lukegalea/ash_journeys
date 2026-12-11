@@ -425,6 +425,7 @@ Then:
 | `mix ash_journeys.impact <run-id>` | Says whether the run is approvable, with every reason it is not, and how each figure compares with the approved one. Writes each changed figure beside its approved version, with the differing pixels marked, to `tmp/journeys/impact/<run-id>/`. |
 | `mix ash_journeys.approve <run-id>` | Copies the run's manifests and figures, byte for byte, to `priv/journeys/<locale>/<journey>/` and records their hashes, and the CI job the run came from, in `priv/journeys/journeys.lock.json`. |
 | `mix ash_journeys.lock --check` | Fails when a journey's approved run no longer proves it (`AshJourneys.Lock.verify/6`): the declaration changed, the lock pins another build, an approved file or the lock entry is not what approval wrote, or a text or label resolves differently than the run recorded. An unapproved journey, or one whose approved run has no recorded CI job, is reported and passes, and proves nothing. Without `--check` it only reports. |
+| `mix ash_journeys.drift --check` | Compares the run named by `JOURNEYS_RUN_ID` with every approved run the lock records (`AshJourneys.Drift.problems/2`): a locale the run recorded that nothing approves, an entry whose declaration the run no longer proves, a figure whose raster changed beyond the tolerance, and an approved locale the run did not record. With no difference it says so; with `--check` it fails the build on any difference, printing the host's re-approval recipe (`--recipe`). |
 
 A run is approved only from CI. The host's workflow sets `JOURNEYS_RUN_ID` to
 `ci-<CI run id>` in the job that walks the journeys and uploads `tmp/journeys/runs/`
@@ -471,6 +472,13 @@ approvable:
   not record, or a default-locale text that does not resolve, is a refusal too;
 - the run is from a browser build other than the one the lock pins. The first
   approval pins the build it ran on; moving the pin is an edit to the lock.
+  The pin is the CI walk's, so a journey the host proves outside it is exempt:
+  name it in `config :ash_journeys, outside_the_ci_walk:` and `approve` takes
+  its run on whatever build it used, recording that build in its lock entry,
+  and `lock --check` never reads it stale for the build. This is how a mixed
+  walk works: journeys approved from the CI browser job beside a journey whose
+  steps are hooks the browser runner has no equivalent for, proved by a
+  headless walk in `mix test`.
 
 Figures are compared by their raster: the decoded pixels as 8-bit RGBA, hashed with
 their width and height (`AshJourneys.Raster`). A browser update can change a PNG's

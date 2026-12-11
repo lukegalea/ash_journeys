@@ -28,7 +28,10 @@ defmodule AshJourneys.Approval do
     * every declared figure, and nothing else, was captured on a settled page, with
       its raster measured, its highlight box when it declares a highlight, and a
       file whose bytes and pixels hash to what the manifest says;
-    * it ran on the browser build the lock pins (`AshJourneys.Lock`);
+    * it ran on the browser build the lock pins (`AshJourneys.Lock`), unless the
+      journey is one the host proves outside the CI walk
+      (`AshJourneys.Lock.outside_the_ci_walk?/1`): its run may use another build,
+      which its lock entry records;
     * the texts it recorded (`AshJourneys.Manifest`'s `texts`) are what the
       journey's text and labels resolve to now (`AshJourneys.L10n.texts/3`), so
       no page names a label its figures do not show;
@@ -447,7 +450,11 @@ defmodule AshJourneys.Approval do
           manifest.retries > 0 &&
             "the run needed #{manifest.retries} retr#{if manifest.retries == 1, do: "y", else: "ies"}; " <>
               "only a pass on the first attempt is approvable",
-          (lock.browser != nil and build(manifest) != lock.browser) &&
+          # The pin is the CI browser walk's; a journey proved outside it
+          # (`AshJourneys.Lock.outside_the_ci_walk?/1`) is approved on whatever
+          # build its run used, which its entry records.
+          (lock.browser != nil and build(manifest) != lock.browser and
+             not Lock.outside_the_ci_walk?(manifest.journey)) &&
             "the run is from #{describe(build(manifest))}, but the lock pins #{describe(lock.browser)}"
         ],
         &is_binary/1

@@ -105,6 +105,37 @@ defmodule Mix.Tasks.AshJourneysTasksTest do
     end
   end
 
+  test "a mixed walk passes lock --check: browser journeys and one proved outside the walk", %{
+    root: root,
+    declared: declared
+  } do
+    Application.put_env(:ash_journeys, :outside_the_ci_walk, ["remove_a_person"])
+    on_exit(fn -> Application.delete_env(:ash_journeys, :outside_the_ci_walk) end)
+
+    Runs.write!(root, declared, "ci-1", @journey, "en")
+    Runs.write!(root, declared, "ci-1", @journey, "fr")
+    Mix.Task.rerun("ash_journeys.approve", ["ci-1"])
+    _ = output()
+
+    Runs.write!(root, declared, "ci-2", "remove_a_person", "en",
+      edit: fn manifest ->
+        %{
+          manifest
+          | browser: %{manifest.browser | name: "phoenix_live_view_test", version: "1.0.0"}
+        }
+      end
+    )
+
+    Mix.Task.rerun("ash_journeys.approve", ["ci-2"])
+    _ = output()
+
+    Mix.Task.rerun("ash_journeys.lock", ["--check"])
+    message = output()
+    assert message =~ "current     remove_a_person en"
+    assert message =~ "current     #{@journey} en"
+    assert message =~ "current     #{@journey} fr"
+  end
+
   test "approve refuses a run with every reason and writes nothing", %{
     root: root,
     declared: declared
