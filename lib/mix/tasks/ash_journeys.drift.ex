@@ -33,8 +33,8 @@ defmodule Mix.Tasks.AshJourneys.Drift do
   @impl true
   def run(args) do
     case OptionParser.parse(args, strict: [check: :boolean, recipe: :string]) do
-      {opts, [], []} ->
-        run_id = run_id()
+      {opts, argv, []} ->
+        run_id = run_id(argv)
 
         problems = Drift.problems(File.cwd!(), run_id)
         recipe = opts[:recipe] || "approve a run that matches: mix ash_journeys.approve #{run_id}"
@@ -49,20 +49,26 @@ defmodule Mix.Tasks.AshJourneys.Drift do
         end
 
       _ ->
-        Mix.raise(~s(usage: mix ash_journeys.drift [--check] [--recipe "<line>"]))
+        Mix.raise(~s(usage: mix ash_journeys.drift [--check] [--recipe "<line>"] <run-id>))
     end
   end
 
-  defp run_id do
-    case System.get_env("JOURNEYS_RUN_ID") do
+  defp run_id(args) do
+    case List.first(args) do
       run_id when is_binary(run_id) and run_id != "" ->
         run_id
 
-      _unset ->
-        Mix.raise(
-          "ash_journeys.drift: set JOURNEYS_RUN_ID to the run to compare, " <>
-            "as its artifact was downloaded (ci-<CI run id>)"
-        )
+      _argv ->
+        case System.get_env("JOURNEYS_RUN_ID") do
+          run_id when is_binary(run_id) and run_id != "" ->
+            run_id
+
+          _unset ->
+            Mix.raise(
+              "ash_journeys.drift: give the run to compare as an argument, " <>
+                "as its artifact was downloaded (ci-<CI run id>)"
+            )
+        end
     end
   end
 

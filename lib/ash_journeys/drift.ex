@@ -33,11 +33,22 @@ defmodule AshJourneys.Drift do
   alias AshJourneys.{Approval, Lock, Manifest, Run}
 
   @doc """
-  Every way the run `run_id`, under the project root `root`, differs from the
-  approved runs the lock records. `[]` when the run matches every approved run.
-  Each line is prefixed with its journey and locale; the rest of the wording is
-  the package's, and a host keeps its own recipe line
-  (`mix ash_journeys.drift`).
+    Every way the run `run_id`, under the project root `root`, differs from the
+    approved runs the lock records. `[]` when the run matches every approved run.
+    Each line is prefixed with its journey and locale; the rest of the wording is
+    the package's, and a host keeps its own recipe line
+    (`mix ash_journeys.drift`).
+    
+    ## An outside-the-CI-walk journey is this check's blind spot, on purpose
+
+    A journey in `config :ash_journeys, outside_the_ci_walk:` is skipped here when
+    the run does not record it — a browser artifact never will, and "approved, but
+    it did not run" would make the task permanently red for a journey whose steps
+    the browser runner cannot perform. The flip side is deliberate: this task never
+    judges that journey's approved figures against a fresh headless artifact, so a
+    host that wants its raster drift judged must run its own comparison against a
+    headless run. A host whose journeys declare no figures (as one does) has
+    nothing to judge and loses nothing.
   """
   @spec problems(Path.t(), String.t()) :: [String.t()]
   def problems(root, run_id) do

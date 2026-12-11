@@ -96,10 +96,10 @@ defmodule Mix.Tasks.AshJourneysDriftTest do
     refute message =~ "approve a run that matches"
   end
 
-  test "without JOURNEYS_RUN_ID the task refuses, and so does an unknown option" do
+  test "without a run id argument or the environment the task refuses, and so does an unknown option" do
     System.delete_env("JOURNEYS_RUN_ID")
 
-    assert_raise Mix.Error, ~r/set JOURNEYS_RUN_ID/, fn ->
+    assert_raise Mix.Error, ~r/give the run to compare as an argument/, fn ->
       Mix.Task.rerun("ash_journeys.drift", [])
     end
 
