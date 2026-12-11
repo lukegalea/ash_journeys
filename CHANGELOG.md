@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+- `mix ash_journeys.drift --check` and `AshJourneys.Drift.problems/2`: every way one recorded run
+  differs from what the lock approves — a journey or locale the run recorded that nothing approves,
+  an entry whose declaration the run no longer proves, a figure whose raster changed beyond the
+  lock's tolerance (or one the run captured that the entry does not approve, or one only the
+  approved run has), and an approved journey and locale the run did not record. With `--check` the
+  task fails a build with the list; the line that says how to re-approve stays with the host
+  (`--recipe`), defaulting to one naming `mix ash_journeys.approve`. A journey a host proves
+  outside the CI browser walk is expected to be missing from the run and is never reported as not
+  run.
+- A lock's browser pin can now be scoped per journey: `config :ash_journeys, outside_the_ci_walk:`
+  names journeys a host proves outside the CI browser walk (a headless walk in `mix test`, say).
+  `AshJourneys.Approval.approve/4` takes a run of such a journey on whatever build it used and its
+  lock entry records it, and `AshJourneys.Lock.verify/6` never reads its entry stale for the build,
+  so a mixed walk — browser journeys and headless ones — passes `mix ash_journeys.lock --check`
+  once each journey is approved from its own transport. Journeys not named there are unaffected:
+  the pin still applies to them, and the first approval into an empty lock still pins the build.
 - `mix ash_journeys.approve` can record what it approved (`AshJourneys.Publish`): with
   `config :ash_journeys, evidence_sink:` and/or `figure_store:` set, the sink records each approved
   and kept run (`AshJourneys.EvidenceSink`), and the store archives each approved run's figures by

@@ -28,7 +28,10 @@ defmodule AshJourneys.Approval do
     * every declared figure, and nothing else, was captured on a settled page, with
       its raster measured, its highlight box when it declares a highlight, and a
       file whose bytes and pixels hash to what the manifest says;
-    * it ran on the browser build the lock pins (`AshJourneys.Lock`);
+    * it ran on the browser build the lock pins (`AshJourneys.Lock`), unless the
+      journey is one the host proves outside the CI walk
+      (`AshJourneys.Lock.outside_the_ci_walk?/1`): its run may use another build,
+      which its lock entry records;
     * the texts it recorded (`AshJourneys.Manifest`'s `texts`) are what the
       journey's text and labels resolve to now (`AshJourneys.L10n.texts/3`), so
       no page names a label its figures do not show;
@@ -101,17 +104,27 @@ defmodule AshJourneys.Approval do
     with {:ok, lock} <- Lock.read(root),
          {:ok, candidates} <- Run.load(root, run_id),
          {:ok, ci} <- approvable(run_id, candidates, declared, lock, opts) do
-      build = candidates |> hd() |> Map.fetch!(:manifest) |> build()
+      # The pin is the CI walk's: it is seeded only from a journey the walk
+      # proves, never from one proved outside the walk — an ordering-dependent
+      # headless pin would refuse every browser journey forever.
+      run_build = candidates |> hd() |> Map.fetch!(:manifest) |> build()
+
+      pin_build =
+        case Enum.find(candidates, &(not Lock.outside_the_ci_walk?(&1.journey))) do
+          nil -> nil
+          candidate -> build(candidate.manifest)
+        end
+
       tours? = Keyword.get(opts, :tours, false)
-      results = Enum.map(candidates, &decide(root, &1, lock, build, declared, tours?))
+      results = Enum.map(candidates, &decide(root, &1, lock, run_build, declared, tours?))
       journeys = Enum.reduce(results, lock.journeys, &record(root, &1, ci, &2))
-      Lock.write!(%{lock | browser: lock.browser || build, journeys: journeys}, root)
+      Lock.write!(%{lock | browser: lock.browser || pin_build, journeys: journeys}, root)
 
       {:ok,
        %{
          run: run_id,
          ci: ci,
-         pinned: if(lock.browser, do: nil, else: build),
+         pinned: if(lock.browser, do: nil, else: pin_build),
          results:
            Enum.map(
              results,
@@ -447,7 +460,11 @@ defmodule AshJourneys.Approval do
           manifest.retries > 0 &&
             "the run needed #{manifest.retries} retr#{if manifest.retries == 1, do: "y", else: "ies"}; " <>
               "only a pass on the first attempt is approvable",
-          (lock.browser != nil and build(manifest) != lock.browser) &&
+          # The pin is the CI browser walk's; a journey proved outside it
+          # (`AshJourneys.Lock.outside_the_ci_walk?/1`) is approved on whatever
+          # build its run used, which its entry records.
+          (lock.browser != nil and build(manifest) != lock.browser and
+             not Lock.outside_the_ci_walk?(manifest.journey)) &&
             "the run is from #{describe(build(manifest))}, but the lock pins #{describe(lock.browser)}"
         ],
         &is_binary/1
