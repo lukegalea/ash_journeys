@@ -15,6 +15,29 @@ defmodule AshJourneys.RasterTest do
     "stripes.png" => {53, 29, "2c790a0c9d9b233301112d6ba5f373a17ad540be3ab7e028f9ba3e3b9130cadd"}
   }
 
+  describe "measure/1" do
+    test "gives the size and raster hash of the bytes, the second time too" do
+      for {file, {width, height, hash}} <- @pillow, _time <- 1..2 do
+        assert Raster.measure(File.read!(Path.join(@fixtures, file))) ==
+                 {:ok, %{width: width, height: height, raster_sha256: hash}}
+      end
+    end
+
+    test "other bytes are measured as themselves, and refused ones are refused each time" do
+      bytes = Runs.raster(7, 3) |> Raster.encode()
+      assert {:ok, %{width: 7, height: 3}} = Raster.measure(bytes)
+      <<head::binary-size(40), byte, rest::binary>> = bytes
+      changed = <<head::binary, Bitwise.bxor(byte, 1), rest::binary>>
+
+      for _time <- 1..2 do
+        assert {:error, _} = refused = Raster.measure(changed)
+        assert refused == Raster.decode(changed)
+      end
+
+      assert {:ok, %{width: 7, height: 3}} = Raster.measure(bytes)
+    end
+  end
+
   describe "decode/1 and hash/1" do
     for {file, {width, height, hash}} <- @pillow do
       test "#{file} decodes to the raster Pillow decodes" do

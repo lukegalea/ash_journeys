@@ -7,14 +7,14 @@ defmodule AshJourneys.JourneyGuide.Read do
   # `:docs`, or a pending one, is never a guide: the list reads leave it out, and
   # `:get` refuses it with its reason.
   #
-  # Proving a guide reads its approved run and decodes every figure of it, so a read
+  # Proving a guide reads its approved run and checks every figure of it, so a read
   # proves a guide last, and only one it may return. The id, locale, kind and surfaces
   # are the declaration's (`Index.declared/2`) and cost nothing: each part of the filter
   # that names only those is applied to them first, which is where a policy's filter on
   # ids or surfaces leaves out what this reader may not see. What is left is proven in
   # the order the query asks for, until its limit is met. A part that names anything
   # else, such as the status, is applied to the proven guide, and a sort by anything
-  # else needs every guide that is left. Nothing is kept between reads: a proof is
+  # else needs every guide that is left. No proof is kept between reads: it is
   # about the files as they are now.
 
   use Ash.Resource.ManualRead

@@ -1,7 +1,7 @@
 defmodule AshJourneys.JourneyGuideProofsTest do
   @moduledoc """
-  What a guide read proves. A proof reads the approved run and decodes its figures, so
-  a read proves only the guides it returns, and what it leaves out it leaves out
+  What a guide read proves. A proof reads the approved run and checks every figure of
+  it, so a read proves only the guides it returns, and what it leaves out it leaves out
   before proving anything. Counted with the runtime's own call counts.
   """
 
@@ -18,10 +18,11 @@ defmodule AshJourneys.JourneyGuideProofsTest do
   @revoke "revoke_a_leavers_access"
   @not_docs "check_a_removal"
 
-  # `figures` is how many figures proving each guide decodes.
+  # How many figures proving each guide checks.
   @figures %{@remove => 1, @every => 1, @revoke => 2}
 
   @proof {Lock, :verify, 6}
+  @measure {Raster, :measure, 1}
   @decode {Raster, :decode, 1}
 
   setup context do
@@ -39,7 +40,7 @@ defmodule AshJourneys.JourneyGuideProofsTest do
     on_exit(fn ->
       Application.put_env(:ash_journeys, :journeys, previous)
       Application.delete_env(:ash_journeys, :root)
-      for mfa <- [@proof, @decode], do: :erlang.trace_pattern(mfa, false, [:call_count])
+      for mfa <- [@proof, @measure, @decode], do: :erlang.trace_pattern(mfa, false, [:call_count])
     end)
 
     %{root: root}
@@ -138,6 +139,20 @@ defmodule AshJourneys.JourneyGuideProofsTest do
              counted(fn -> Read.read(%{query | filter: nothing}, nil, [], %{}) end)
   end
 
+  test "a figure is decoded once, and one that changed since is still refused", %{root: root} do
+    Domain.guides!("en")
+    {guides, %{proofs: 3, figures: 4}} = counted(fn -> Domain.guides!("en") end)
+    assert calls(@decode) == 0
+    assert Enum.all?(guides, &(&1.status == :proven))
+
+    dir = Lock.approved_dir(root, "en", @remove)
+    [figure] = Path.wildcard(Path.join(dir, "*.png"))
+    File.write!(figure, Raster.encode(Runs.raster(41, 30)))
+
+    assert %{status: :altered, reasons: [reason]} = Domain.guide!(@remove, "en")
+    assert reason =~ "is not the file the lock approved"
+  end
+
   test "a guide that is not proven still says nothing but why", %{root: root} do
     File.write!(Path.join([Lock.approved_dir(root, "en", @remove), "manifest.json"]), "{}")
 
@@ -158,15 +173,15 @@ defmodule AshJourneys.JourneyGuideProofsTest do
   defp kinds(error),
     do: for(%struct{} <- error.errors, do: struct)
 
-  # `fun`'s result, and how many proofs and figure decodings it caused.
+  # `fun`'s result, and how many proofs and figure checks it caused.
   defp counted(fun) do
-    for {module, _, _} = mfa <- [@proof, @decode] do
+    for {module, _, _} = mfa <- [@proof, @measure, @decode] do
       Code.ensure_loaded!(module)
       assert :erlang.trace_pattern(mfa, true, [:call_count]) == 1
     end
 
     result = fun.()
-    {result, %{proofs: calls(@proof), figures: calls(@decode)}}
+    {result, %{proofs: calls(@proof), figures: calls(@measure)}}
   end
 
   defp calls(mfa) do
