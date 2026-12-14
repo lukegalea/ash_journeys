@@ -344,17 +344,14 @@ defmodule AshJourneys.Index do
   """
   @spec guide(Path.t(), Lock.t(), journey(), String.t(), keyword()) :: guide()
   def guide(root, lock, %{ir: ir} = journey, locale, opts \\ []) do
-    base = %{
-      id: ir["id"],
-      kind: ir["kind"] && String.to_existing_atom(ir["kind"]),
-      locale: locale,
-      surfaces: surfaces(ir),
-      proof: nil,
-      title: nil,
-      goal: nil,
-      outcome: nil,
-      steps: nil
-    }
+    base =
+      Map.merge(declared(journey, locale), %{
+        proof: nil,
+        title: nil,
+        goal: nil,
+        outcome: nil,
+        steps: nil
+      })
 
     case verify(root, lock, journey, locale, opts) do
       {:ok, entry, %Manifest{texts: texts} = manifest} ->
@@ -371,6 +368,24 @@ defmodule AshJourneys.Index do
       {:error, refusal, reasons} ->
         Map.merge(base, %{status: refusal, reasons: reasons})
     end
+  end
+
+  @doc false
+  # What a guide says from the declaration alone, whether or not a run proves it: the
+  # fields `AshJourneys.JourneyGuide.Read` narrows by before it proves anything.
+  @spec declared(journey(), String.t()) :: %{
+          id: String.t(),
+          kind: atom() | nil,
+          locale: String.t(),
+          surfaces: [String.t()]
+        }
+  def declared(%{ir: ir}, locale) do
+    %{
+      id: ir["id"],
+      kind: ir["kind"] && String.to_existing_atom(ir["kind"]),
+      locale: locale,
+      surfaces: surfaces(ir)
+    }
   end
 
   defp step(step, texts, entry) do

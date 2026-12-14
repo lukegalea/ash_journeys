@@ -45,6 +45,8 @@ defmodule AshJourneys.MixProject do
        optional: true},
       {:ex_doc, "~> 0.38", only: :dev, runtime: false},
       {:jsv, "~> 0.26", only: :test, runtime: false},
+      # The solver a resource with policies needs; a host brings its own.
+      {:simple_sat, "~> 0.1", only: :test},
       {:sourceror, "~> 1.7", only: [:dev, :test], runtime: false}
     ]
   end

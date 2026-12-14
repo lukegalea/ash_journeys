@@ -18,8 +18,19 @@ defmodule AshJourneys.JourneyGuide do
 
   The fragment declares the attributes and three read actions, and nothing else:
   the host supplies the data layer (any; the reads are manual), the policies and
-  any tenancy. The reads apply the query's filter, sort, offset and limit to the
-  guides they build, so a filter a policy adds is honoured.
+  any tenancy. The reads apply the query's filter, sort, offset and limit, so a
+  filter a policy adds is honoured.
+
+  ## What a read proves
+
+  Proving a guide reads its approved run and decodes every figure of it, so a read
+  proves only what it has to. The parts of the filter that name nothing but `id`,
+  `locale`, `kind` and `surfaces`, which the journey declares, apply first: a policy
+  that filters on those leaves out the guides its reader may not see before any is
+  proven. With a sort on those attributes, or none, the read then proves the guides in
+  order and stops when the limit is met. A filter on any other attribute proves the
+  guides it decides about, and a sort on one proves every guide the filter left.
+  Nothing is cached: each read proves the files as they are.
 
   ## Reads
 
@@ -31,7 +42,7 @@ defmodule AshJourneys.JourneyGuide do
 
   A journey whose purposes do not include `:docs` (`AshJourneys.Purpose`) is never a
   guide: `:read` and `:for_surface` leave it out, and `:get` of it fails, with the
-  reason.
+  reason, for a reader whose policy admits its id. For any other it is not found.
 
   The journeys are those `config :ash_journeys, journeys: [...]` names
   (`AshJourneys.Lock.declared/0`), proven by the lock under the project root:
