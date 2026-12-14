@@ -50,11 +50,16 @@ defmodule AshJourneys.PublishTest do
   end
 
   setup context do
-    Application.delete_env(:ash_journeys, :evidence_sink)
-    Application.delete_env(:ash_journeys, :figure_store)
-    Application.delete_env(:ash_journeys, :evidence_root)
+    unconfigured()
+    on_exit(&unconfigured/0)
 
     %{root: Runs.root(context), declared: Runs.declared()}
+  end
+
+  # Neither a sink another test left nor one left for the next.
+  defp unconfigured do
+    for key <- [:evidence_sink, :figure_store, :evidence_root],
+        do: Application.delete_env(:ash_journeys, key)
   end
 
   test "records each accepted run with the sink and archives each approved figure", %{

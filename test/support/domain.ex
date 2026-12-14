@@ -14,5 +14,11 @@ defmodule AshJourneys.Test.Domain do
       define :guides_for_surface, action: :for_surface, args: [:surface, :locale]
       define :guide, action: :get, args: [:id, :locale]
     end
+
+    resource AshJourneys.Test.ReaderGuide do
+      define :reader_guides, action: :read, args: [:locale]
+      define :reader_guides_for_surface, action: :for_surface, args: [:surface, :locale]
+      define :reader_guide, action: :get, args: [:id, :locale]
+    end
   end
 end

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- A read of `AshJourneys.JourneyGuide` proves only the guides it returns. It proved every configured
+  journey, decoding each figure, and then applied the query. Now the parts of the filter on `id`,
+  `locale`, `kind` and `surfaces` (a policy's, usually) apply first, and a read with a limit stops
+  when it is met. Every read gives the same guides as before. One error changes: `:get` of a journey
+  that is no guide (its purposes leave out `:docs`, or it is pending) says why only to a reader
+  whose policy admits its id; any other is told it is not found, as for an id that does not exist.
 - `mix ash_journeys.drift --check` and `AshJourneys.Drift.problems/2`: every way one recorded run
   differs from what the lock approves — a journey or locale the run recorded that nothing approves,
   an entry whose declaration the run no longer proves, a figure whose raster changed beyond the

@@ -833,7 +833,10 @@ end
 Its read actions are `:read` (locale), `:for_surface` (surface, locale) and `:get`
 (id, locale). They read the journeys `config :ash_journeys, journeys: [...]` names,
 and the lock under `config :ash_journeys, root: :my_app` (the application's
-directory) or a path, and apply the query's filter, sort and limit.
+directory) or a path, and apply the query's filter, sort and limit. A read proves only
+the guides it returns when the filter and sort name what a journey declares (`id`,
+`locale`, `kind`, `surfaces`): write a policy's filter on those, because proving a guide
+decodes all its figures.
 
 ## Cucumber Messages
 
