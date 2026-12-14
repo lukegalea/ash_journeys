@@ -919,12 +919,12 @@ defmodule AshJourneys.Approval do
   defp file_problems(figure, dir) do
     with {:ok, bytes} <- read_figure(dir, figure),
          :ok <- same(Json.sha256(bytes), figure.file_sha256, "its file's sha256"),
-         {:ok, raster} <- decode(bytes) do
+         {:ok, measured} <- measure(bytes) do
       if unmeasured?(figure),
         do: [],
         else:
           Enum.reject(
-            [dimensions_problem(raster, figure), raster_problem(raster, figure)],
+            [dimensions_problem(measured, figure), raster_problem(measured, figure)],
             &is_nil/1
           )
     else
@@ -942,11 +942,9 @@ defmodule AshJourneys.Approval do
     end
   end
 
-  defp decode(bytes) do
-    case Raster.decode(bytes) do
-      {:ok, raster} -> {:ok, raster}
-      {:error, reason} -> {:error, "file does not decode: #{reason}"}
-    end
+  defp measure(bytes) do
+    with {:error, reason} <- Raster.measure(bytes),
+         do: {:error, "file does not decode: #{reason}"}
   end
 
   defp same(found, found, _what), do: :ok
@@ -954,21 +952,16 @@ defmodule AshJourneys.Approval do
   defp same(found, recorded, what),
     do: {:error, "has #{what} #{short(found)}, but the manifest says #{short(recorded)}"}
 
-  defp dimensions_problem(%Raster{width: w, height: h}, %Figure{width: w, height: h}), do: nil
+  defp dimensions_problem(%{width: w, height: h}, %Figure{width: w, height: h}), do: nil
 
-  defp dimensions_problem(raster, figure),
+  defp dimensions_problem(measured, figure),
     do:
-      "is #{raster.width}x#{raster.height}, but the manifest says #{figure.width}x#{figure.height}"
+      "is #{measured.width}x#{measured.height}, but the manifest says #{figure.width}x#{figure.height}"
 
-  defp raster_problem(raster, figure) do
-    case Raster.hash(raster) do
-      hash when hash == figure.raster_sha256 ->
-        nil
+  defp raster_problem(%{raster_sha256: hash}, %Figure{raster_sha256: hash}), do: nil
 
-      hash ->
-        "has raster hash #{short(hash)}, but the manifest says #{short(figure.raster_sha256)}"
-    end
-  end
+  defp raster_problem(%{raster_sha256: hash}, figure),
+    do: "has raster hash #{short(hash)}, but the manifest says #{short(figure.raster_sha256)}"
 
   @doc """
   How each figure of `candidate` compares with the approved run of its journey and

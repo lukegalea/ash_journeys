@@ -64,6 +64,38 @@ defmodule AshJourneys.Raster do
   def hash(%__MODULE__{width: width, height: height, rgba: rgba}),
     do: AshJourneys.Json.sha256([<<width::32, height::32>>, rgba])
 
+  @typedoc "What decoding a PNG says of it: its size and its raster hash."
+  @type measurement :: %{
+          width: pos_integer(),
+          height: pos_integer(),
+          raster_sha256: String.t()
+        }
+
+  @doc """
+  The size and raster hash of PNG bytes, or `decode/1`'s refusal.
+
+  Decoding takes tens of milliseconds for a screenshot and its result depends on the
+  bytes alone, so each distinct file is decoded once per node: the measurement is kept
+  (`:persistent_term`, a few words for each file) under the SHA-256 of the bytes, which
+  every call works out again from the bytes it is given. A file that changed is
+  therefore another entry, and none goes out of date while the code that decodes it
+  runs. A refusal is not kept.
+  """
+  @spec measure(binary()) :: {:ok, measurement()} | {:error, String.t()}
+  def measure(bytes) do
+    key = {__MODULE__, :crypto.hash(:sha256, bytes)}
+
+    with nil <- :persistent_term.get(key, nil),
+         {:ok, raster} <- decode(bytes) do
+      measurement = %{width: raster.width, height: raster.height, raster_sha256: hash(raster)}
+      :persistent_term.put(key, measurement)
+      {:ok, measurement}
+    else
+      {:error, reason} -> {:error, reason}
+      measurement -> {:ok, measurement}
+    end
+  end
+
   @doc """
   Decodes PNG bytes into a raster. Refuses a bad signature or checksum, a colour
   type or bit depth other than 8-bit RGB or RGBA, interlacing, and image data that

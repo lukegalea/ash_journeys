@@ -836,7 +836,7 @@ and the lock under `config :ash_journeys, root: :my_app` (the application's
 directory) or a path, and apply the query's filter, sort and limit. A read proves only
 the guides it returns when the filter and sort name what a journey declares (`id`,
 `locale`, `kind`, `surfaces`): write a policy's filter on those, because proving a guide
-decodes all its figures.
+reads and checks all its figures.
 
 ## Cucumber Messages
 

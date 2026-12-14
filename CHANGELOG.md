@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Proving a run decodes each distinct figure file once per node (`AshJourneys.Raster.measure/1`)
+  instead of on every proof. The file is still read and hashed each time, and what is kept is
+  found by that hash, so a file that changed is decoded again and a proof refuses what it refused.
 - A read of `AshJourneys.JourneyGuide` proves only the guides it returns. It proved every configured
   journey, decoding each figure, and then applied the query. Now the parts of the filter on `id`,
   `locale`, `kind` and `surfaces` (a policy's, usually) apply first, and a read with a limit stops

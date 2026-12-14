@@ -23,14 +23,15 @@ defmodule AshJourneys.JourneyGuide do
 
   ## What a read proves
 
-  Proving a guide reads its approved run and decodes every figure of it, so a read
+  Proving a guide reads its approved run and checks every figure of it, so a read
   proves only what it has to. The parts of the filter that name nothing but `id`,
   `locale`, `kind` and `surfaces`, which the journey declares, apply first: a policy
   that filters on those leaves out the guides its reader may not see before any is
   proven. With a sort on those attributes, or none, the read then proves the guides in
   order and stops when the limit is met. A filter on any other attribute proves the
   guides it decides about, and a sort on one proves every guide the filter left.
-  Nothing is cached: each read proves the files as they are.
+  No proof is kept: each read proves the files as they are. Only the decoding of a
+  figure is, by the digest of its bytes (`AshJourneys.Raster.measure/1`).
 
   ## Reads
 
