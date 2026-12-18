@@ -52,9 +52,9 @@ defmodule AshJourneys.Lock do
     * `tolerance` bounds the raster difference `approve` and `impact` treat as no
       change (`AshJourneys.Raster.within?/2`): the corner anti-aliasing wobble a
       long-lived page can show. Both bounds must hold, and each has its own job:
-      `channel_delta` is the tight one, because any real change — a one-pixel
-      layout shift, swapped text, a colour that moved — throws an antialiased
-      pixel far past 4/255; `pixels` is the room the benign jitter needs, a
+      `channel_delta` is the tight one, because any change a reader can see — a
+      one-pixel layout shift, swapped text, a colour that moved — throws an
+      antialiased pixel far past 4/255; `pixels` is the room the benign jitter needs, a
       rounded chip's cap rasterized half a shade differently per browser
       session (measured on a contract page: 81 pixels, every channel off by at
       most 3, the same box every run). It decides only whether a figure changed

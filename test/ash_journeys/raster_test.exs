@@ -191,22 +191,23 @@ defmodule AshJourneys.RasterTest do
     end
 
     test "a colour change is a change, at any pixel count" do
-      # One amber chip repainted a count of red further than the tolerance
-      # allows anywhere, across its whole area: a shade a viewer can tell apart,
-      # however few pixels it covers.
+      # A chip of 144 pixels - well inside the pixel bound - repainted a count
+      # of red further than the tolerance allows anywhere: a shade a viewer can
+      # tell apart, however few pixels it covers. The channel bound fails it,
+      # and would even with no pixel bound at all.
       base = Runs.raster(40, 30, [], <<238, 217, 109, 255>>)
 
       chip =
         Runs.raster(
           40,
           30,
-          for(x <- 10..33, y <- 4..25, do: {x, y, <<243, 217, 109, 255>>}),
+          for(x <- 10..21, y <- 4..15, do: {x, y, <<243, 217, 109, 255>>}),
           <<238, 217, 109, 255>>
         )
 
-      assert %{pixels: pixels, max_delta: 5} = diff = Raster.diff(base, chip)
-      assert pixels == 528
+      assert %{pixels: 144, max_delta: 5} = diff = Raster.diff(base, chip)
       refute Raster.within?(diff, @tolerance)
+      refute Raster.within?(diff, %{@tolerance | pixels: 1_000_000})
     end
 
     test "a 193rd pixel, or a delta of 5, is a change" do
