@@ -239,9 +239,15 @@ defmodule AshJourneys.LockTest do
 
   describe "read/1" do
     test "a missing lock is empty, with the default tolerance", %{root: root} do
-      assert {:ok,
-              %Lock{browser: nil, journeys: %{}, tolerance: %{pixels: 32, channel_delta: 64}}} =
-               Lock.read(root)
+      assert {:ok, %Lock{browser: nil, journeys: %{}, tolerance: tolerance}} = Lock.read(root)
+      assert tolerance == Lock.default_tolerance()
+    end
+
+    test "the default tolerance is tight on the channel, roomy on the pixel count" do
+      # The channel bound keeps real changes out; the pixel count is the room
+      # the browser's own raster jitter needs (keystone's contract page: 81
+      # pixels, every channel off by at most 3, per session).
+      assert Lock.default_tolerance() == %{pixels: 192, channel_delta: 4}
     end
 
     test "write!/2 and read/1 round-trip", %{root: root, declared: declared} do

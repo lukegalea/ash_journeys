@@ -55,7 +55,7 @@ defmodule AshJourneys.ApprovalTest do
 
       lock = Runs.assert_lock_is_exact!(root)
       assert lock.browser == %{name: "chromium", version: "141.0.7390.37"}
-      assert lock.tolerance == %{pixels: 32, channel_delta: 64}
+      assert lock.tolerance == Lock.default_tolerance()
 
       entry = lock.journeys[@journey]["en"]
       assert entry.run == "ci-1"
@@ -89,7 +89,7 @@ defmodule AshJourneys.ApprovalTest do
       {:ok, _} = Approval.approve(root, "ci-1", declared, ci: Runs.ci())
       before = File.read!(Path.join(Lock.approved_dir(root, "en", @journey), @people <> ".png"))
 
-      wobble = Runs.raster(40, 30, for(x <- 0..10, do: {x, 29, <<55, 40, 60, 255>>}))
+      wobble = Runs.raster(40, 30, for(x <- 0..10, do: {x, 29, <<23, 40, 60, 255>>}))
       rasters = %{Runs.rasters(declared, @journey) | @people => wobble}
       Runs.write!(root, declared, "ci-2", @journey, "en", rasters: rasters)
 
@@ -98,7 +98,7 @@ defmodule AshJourneys.ApprovalTest do
 
       assert Enum.any?(
                figures,
-               &match?({@people, {:within_tolerance, %{pixels: 11, max_delta: 35}}}, &1)
+               &match?({@people, {:within_tolerance, %{pixels: 11, max_delta: 3}}}, &1)
              )
 
       # The approved run stays whole: its file and its exact hash, never the wobbled one's.
@@ -118,14 +118,16 @@ defmodule AshJourneys.ApprovalTest do
       Runs.write!(root, declared, "ci-1", @journey, "en")
       {:ok, _} = Approval.approve(root, "ci-1", declared, ci: Runs.ci())
 
-      changed = Runs.raster(40, 30, for(x <- 0..32, do: {x, 0, <<21, 40, 60, 255>>}))
+      changed =
+        Runs.raster(40, 30, for(x <- 0..39, y <- 0..4, do: {x, y, <<21, 40, 60, 255>>}))
+
       rasters = %{Runs.rasters(declared, @journey) | @people => changed}
       Runs.write!(root, declared, "ci-2", @journey, "en", rasters: rasters)
 
       assert {:ok, %{results: [%{outcome: :approved, figures: figures}]}} =
                Approval.approve(root, "ci-2", declared, ci: Runs.ci())
 
-      assert Enum.any?(figures, &match?({@people, {:changed, %{pixels: 33, max_delta: 1}}}, &1))
+      assert Enum.any?(figures, &match?({@people, {:changed, %{pixels: 200, max_delta: 1}}}, &1))
       assert {@row, :unchanged} in figures
 
       lock = Runs.assert_lock_is_exact!(root)

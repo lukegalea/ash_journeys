@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- The default figure tolerance an empty lock starts with is recalibrated from
+  `{pixels: 32, channel_delta: 64}` to `{pixels: 192, channel_delta: 4}`. The channel
+  bound is the one that keeps changes out — any change a reader can see (a one-pixel
+  layout shift, swapped text, a colour that moved) throws some antialiased pixel far
+  past 4/255, whatever its pixel count, where 64/255 could admit a real recolour of a
+  small mark — and the pixel count is room for the browser rasterizer's own jitter,
+  which keystone's contract page measures at 81 pixels, every channel off by at most
+  3, in one 31×72 box, per browser session. A lock that records its own tolerance
+  keeps it; a project adopts the new one by editing `tolerance` in its
+  `journeys.lock.json` (`approve` preserves what the lock records).
 - Proving a run decodes each distinct figure file once per node (`AshJourneys.Raster.measure/1`)
   instead of on every proof. The file is still read and hashed each time, and what is kept is
   found by that hash, so a file that changed is decoded again and a proof refuses what it refused.

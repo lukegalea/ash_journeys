@@ -22,7 +22,7 @@ defmodule AshJourneys.ImpactTest do
     lock: lock
   } do
     changed = Runs.raster(40, 30, for(x <- 0..39, y <- 0..1, do: {x, y, <<250, 250, 250, 255>>}))
-    wobble = Runs.raster(40, 30, [{0, 29, <<30, 40, 60, 255>>}])
+    wobble = Runs.raster(40, 30, [{0, 29, <<23, 40, 60, 255>>}])
 
     Runs.write!(root, declared, "ci-2", @journey, "en",
       rasters: %{@people => changed, @row => wobble}
