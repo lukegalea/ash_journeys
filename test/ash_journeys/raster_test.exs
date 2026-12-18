@@ -1,7 +1,7 @@
 defmodule AshJourneys.RasterTest do
   use ExUnit.Case, async: true
 
-  alias AshJourneys.Raster
+  alias AshJourneys.{Lock, Raster}
   alias AshJourneys.Test.Runs
 
   @fixtures Path.expand("../fixtures/raster", __DIR__)
@@ -136,7 +136,7 @@ defmodule AshJourneys.RasterTest do
   end
 
   describe "diff/2 and within?/2" do
-    @tolerance %{pixels: 32, channel_delta: 64}
+    @tolerance Lock.default_tolerance()
 
     test "identical rasters differ in nothing" do
       raster = Runs.raster()
@@ -155,18 +155,68 @@ defmodule AshJourneys.RasterTest do
              }
     end
 
-    test "a wobble of up to 32 pixels and a delta of up to 64 is within the tolerance" do
-      base = Runs.raster()
-      at_bound = Runs.raster(40, 30, for(x <- 0..31, do: {x, 0, <<84, 40, 60, 255>>}))
-      assert %{pixels: 32, max_delta: 64} = diff = Raster.diff(base, at_bound)
+    test "the rasterizer's jitter a long-lived page shows is within the tolerance" do
+      # Measured on keystone's contract page (Chromium headless-shell 1254):
+      # two pill chips' caps, 81 antialiased pixels in one 31x72 box, every
+      # channel off by at most 3, whichever way the session rasterized them.
+      base = Runs.raster(40, 30)
+
+      wobble =
+        Runs.raster(
+          40,
+          30,
+          for {x, y} <- for(x <- 0..39, y <- 0..19, rem(x * 7 + y * 3, 9) == 0, do: {x, y}) do
+            {x, y, <<20 + rem(x + y, 3) + 1, 40, 60, 255>>}
+          end
+        )
+
+      assert %{pixels: pixels, max_delta: max_delta} = diff = Raster.diff(base, wobble)
+      assert pixels in 1..@tolerance.pixels
+      assert max_delta in 1..@tolerance.channel_delta
       assert Raster.within?(diff, @tolerance)
     end
 
-    test "a 33rd pixel, or a delta of 65, is a change" do
-      base = Runs.raster()
-      too_many = Runs.raster(40, 30, for(x <- 0..32, do: {x, 0, <<21, 40, 60, 255>>}))
-      too_far = Runs.raster(40, 30, [{0, 0, <<85, 40, 60, 255>>}])
-      alpha = Runs.raster(40, 30, [{0, 0, <<20, 40, 60, 0>>}])
+    test "a one-pixel layout shift is a change, at any pixel count" do
+      # A dark bar drawn one pixel to the right: its whole edge moves, so the
+      # pixels it leaves and enters are off by the full contrast, far past the
+      # delta bound, however few of them there are.
+      page = <<240, 240, 240, 255>>
+      bar = for(y <- 0..29, do: {10, y, <<20, 40, 60, 255>>})
+      base = Runs.raster(40, 30, bar, page)
+      shifted = Runs.raster(40, 30, for({x, y, c} <- bar, do: {x + 1, y, c}), page)
+
+      assert %{pixels: 60, max_delta: max_delta} = diff = Raster.diff(base, shifted)
+      assert max_delta > @tolerance.channel_delta
+      refute Raster.within?(diff, @tolerance)
+    end
+
+    test "a colour change is a change, at any pixel count" do
+      # One amber chip repainted a count of red further than the tolerance
+      # allows anywhere, across its whole area: a shade a viewer can tell apart,
+      # however few pixels it covers.
+      base = Runs.raster(40, 30, [], <<238, 217, 109, 255>>)
+
+      chip =
+        Runs.raster(
+          40,
+          30,
+          for(x <- 10..33, y <- 4..25, do: {x, y, <<243, 217, 109, 255>>}),
+          <<238, 217, 109, 255>>
+        )
+
+      assert %{pixels: pixels, max_delta: 5} = diff = Raster.diff(base, chip)
+      assert pixels == 528
+      refute Raster.within?(diff, @tolerance)
+    end
+
+    test "a 193rd pixel, or a delta of 5, is a change" do
+      base = Runs.raster(200, 2)
+
+      too_many =
+        Runs.raster(200, 2, for(x <- 0..@tolerance.pixels, do: {x, 0, <<21, 40, 60, 255>>}))
+
+      too_far = Runs.raster(200, 2, [{0, 0, <<25, 40, 60, 255>>}])
+      alpha = Runs.raster(200, 2, [{0, 0, <<20, 40, 60, 0>>}])
 
       refute Raster.within?(Raster.diff(base, too_many), @tolerance)
       refute Raster.within?(Raster.diff(base, too_far), @tolerance)

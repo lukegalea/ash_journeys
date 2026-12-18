@@ -10,7 +10,7 @@ defmodule AshJourneys.Lock do
       {
         "format": 2,
         "browser": {"name": "chromium", "version": "141.0.7390.37"},
-        "tolerance": {"pixels": 32, "channel_delta": 64},
+        "tolerance": {"pixels": 192, "channel_delta": 4},
         "journeys": {
           "revoke_a_leavers_access": {
             "en": {
@@ -51,8 +51,14 @@ defmodule AshJourneys.Lock do
       (`outside_the_ci_walk?/1`).
     * `tolerance` bounds the raster difference `approve` and `impact` treat as no
       change (`AshJourneys.Raster.within?/2`): the corner anti-aliasing wobble a
-      long-lived page can show. It decides only whether a figure changed for
-      review. Every hash the lock records is exact.
+      long-lived page can show. Both bounds must hold, and each has its own job:
+      `channel_delta` is the tight one, because any real change — a one-pixel
+      layout shift, swapped text, a colour that moved — throws an antialiased
+      pixel far past 4/255; `pixels` is the room the benign jitter needs, a
+      rounded chip's cap rasterized half a shade differently per browser
+      session (measured on a contract page: 81 pixels, every channel off by at
+      most 3, the same box every run). It decides only whether a figure changed
+      for review. Every hash the lock records is exact.
 
   `check/4` is the static gate, and `verify/6` the check behind it and behind every
   projection: a journey's approved run proves it only while the run's manifest
@@ -66,7 +72,12 @@ defmodule AshJourneys.Lock do
   @formats [1, 2]
   @file_name "journeys.lock.json"
   @priv "priv/journeys"
-  @tolerance %{pixels: 32, channel_delta: 64}
+  # Tight on the channel, roomy on the pixel count: a real change always moves
+  # some antialiased pixel by more than 4/255, while the rasterizer's own jitter
+  # (Chromium draws a rounded chip's caps at a fractional position one of two
+  # ways per session) stays within 3/255 on a few dozen pixels per cap. The
+  # tolerance an empty lock starts with; a lock that records one keeps it.
+  @tolerance %{pixels: 192, channel_delta: 4}
 
   defstruct format: @format, browser: nil, tolerance: @tolerance, journeys: %{}
 

@@ -482,9 +482,13 @@ approvable:
 
 Figures are compared by their raster: the decoded pixels as 8-bit RGBA, hashed with
 their width and height (`AshJourneys.Raster`). A browser update can change a PNG's
-bytes without changing its pixels. Within the lock's tolerance (at first at most 32
-pixels, none off by more than 64 in any channel), a differing raster counts as
-unchanged. The tolerance only decides whether a figure changed for review. Every hash
+bytes without changing its pixels. Within the lock's tolerance (at first at most 192
+pixels, none off by more than 4 in any channel), a differing raster counts as
+unchanged. The two bounds have separate jobs: the channel bound is what keeps real
+changes out, since a layout shift, swapped text or a colour that moved throws some
+antialiased pixel far past 4/255 however few pixels it covers; the pixel count is
+the room the browser's own raster jitter needs, a rounded chip's cap drawn half a
+shade differently per session. The tolerance only decides whether a figure changed for review. Every hash
 the lock and the manifests record is exact. When an approved run already proves the
 same declaration on the same build, with every figure unchanged in that sense,
 `approve` keeps it as it is, so re-shooting an unchanged journey changes no committed

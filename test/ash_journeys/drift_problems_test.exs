@@ -41,7 +41,7 @@ defmodule AshJourneys.DriftProblemsTest do
   } do
     # One pixel differs, and by no more than the tolerance's channel delta:
     # approve would keep the run, so it is no drift.
-    wobble = Runs.raster(40, 30, [{0, 0, <<40, 60, 80, 255>>}])
+    wobble = Runs.raster(40, 30, [{0, 0, <<23, 41, 62, 255>>}])
 
     Runs.write!(root, declared, "ci-2", @journey, "en",
       rasters: Runs.rasters(declared, @journey, wobble)
