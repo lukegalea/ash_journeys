@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `AshJourneys.Coverage.report/3`: which of a host's surfaces no journey names. Given the declared journeys (`AshJourneys.Lock.declared/0`) and the surface ids the host offers, it reports each surface a non-pending journey names (with the journeys), the ones none names, and the exempt ones with their reasons. A surface the host chooses not to cover goes in `exempt:` with its reason, which is the only way a surface with no journey passes; an exemption for a surface a journey names now (`stale`) or for an id the host does not list (`unknown`) is reported, and `ok?/1` is false for either. A journey of any purpose counts, a pending one never does.
 - Configuration is read through `ScopedEnv.get_env/3` ([scoped_env](https://github.com/lukegalea/scoped_env)), and `JOURNEYS_RUN_ID` through `ScopedEnv.os_env/2`. Outside a test build these are `Application.get_env/3` and `System.get_env/2`. A host whose test build sets `config :scoped_env, process_overrides?: true` can set `:journeys`, `:root`, `:evidence_sink`, `:figure_store` or any other runtime key for one test with `ScopedEnv.Test.put_env(:ash_journeys, key, value)`, so that test can run async. A manual still reads `:journeys` when it compiles (`Application.compile_env/3`), which no override reaches.
 - The default figure tolerance an empty lock starts with is recalibrated from
   `{pixels: 32, channel_delta: 64}` to `{pixels: 192, channel_delta: 4}`. The channel
