@@ -82,13 +82,12 @@ defmodule AshJourneys.Publish do
   end
 
   defp sink(opts),
-    do:
-      Keyword.get_lazy(opts, :sink, fn -> Application.get_env(:ash_journeys, :evidence_sink) end)
+    do: Keyword.get_lazy(opts, :sink, fn -> ScopedEnv.get_env(:ash_journeys, :evidence_sink) end)
 
   defp store(opts),
     do:
       Keyword.get_lazy(opts, :figure_store, fn ->
-        Application.get_env(:ash_journeys, :figure_store)
+        ScopedEnv.get_env(:ash_journeys, :figure_store)
       end)
 
   # The sink records every accepted run, approved or kept.

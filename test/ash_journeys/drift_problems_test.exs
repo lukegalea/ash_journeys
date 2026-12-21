@@ -5,7 +5,7 @@ defmodule AshJourneys.DriftProblemsTest do
   this module runs alone.
   """
 
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
 
   alias AshJourneys.{Approval, Drift, Lock}
   alias AshJourneys.Test.Runs
@@ -162,8 +162,7 @@ defmodule AshJourneys.DriftProblemsTest do
     root: root,
     declared: declared
   } do
-    Application.put_env(:ash_journeys, :outside_the_ci_walk, ["remove_a_person"])
-    on_exit(fn -> Application.delete_env(:ash_journeys, :outside_the_ci_walk) end)
+    ScopedEnv.Test.put_env(:ash_journeys, :outside_the_ci_walk, ["remove_a_person"])
 
     Runs.write!(root, declared, "ci-2", @journey, "en")
 

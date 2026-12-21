@@ -73,7 +73,7 @@ defmodule Mix.Tasks.AshJourneys.Approve do
     declared = Mix.AshJourneys.declared!()
 
     job =
-      case Application.get_env(:ash_journeys, :ci_job) do
+      case ScopedEnv.get_env(:ash_journeys, :ci_job) do
         job when is_binary(job) and job != "" ->
           job
 
@@ -84,7 +84,7 @@ defmodule Mix.Tasks.AshJourneys.Approve do
           )
       end
 
-    tours = Application.get_env(:ash_journeys, :tours, false) == true
+    tours = ScopedEnv.get_env(:ash_journeys, :tours, false) == true
 
     case Publish.approve(File.cwd!(), run_id, declared,
            ci: &CiJob.fetch(&1, &2, job),

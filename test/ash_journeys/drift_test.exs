@@ -1,6 +1,6 @@
 defmodule AshJourneys.DriftTest do
-  # The surface is swapped through the application environment, so these tests
-  # run alone.
+  # async: false: a test here changes the working directory and the Mix shell, both
+  # node-global.
   use ExUnit.Case, async: false
 
   alias AshJourneys.{Approval, Export, Lock}

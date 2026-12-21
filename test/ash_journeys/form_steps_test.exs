@@ -5,9 +5,8 @@ defmodule AshJourneys.FormStepsTest do
   the Markdown and Cucumber Messages exports, the index, and the lock's drift check.
   """
 
-  # The teams surface is swapped through the application environment, so these
-  # tests run alone.
-  use ExUnit.Case, async: false
+  # The teams surface is swapped per test (`ScopedEnv.Test`).
+  use ExUnit.Case, async: true
 
   alias AshJourneys.{Approval, Export, Index, Info, Ir, Lock, Manifest, Messages, Run}
   alias AshJourneys.Test.{Runs, TeamJourneys}
@@ -17,7 +16,6 @@ defmodule AshJourneys.FormStepsTest do
   @schema_file Path.expand("../fixtures/cucumber_messages/messages.schema.json", __DIR__)
 
   setup context do
-    on_exit(fn -> Application.delete_env(:ash_journeys, :teams_ui) end)
     %{root: Runs.root(context), declared: Runs.declared([TeamJourneys])}
   end
 
@@ -412,7 +410,7 @@ defmodule AshJourneys.FormStepsTest do
 
       assert {:ok, _entry, _manifest} = verify.("en")
 
-      Application.put_env(:ash_journeys, :teams_ui, AshJourneys.Test.RenamedTeam)
+      ScopedEnv.Test.put_env(:ash_journeys, :teams_ui, AshJourneys.Test.RenamedTeam)
 
       assert {:error, :drifted, reasons} = verify.("en")
 

@@ -4,8 +4,8 @@ defmodule AshJourneys.IndexTest do
   which run proves each one. A journey that is not proven in a locale says nothing.
   """
 
-  # The drift case swaps a surface through the application environment.
-  use ExUnit.Case, async: false
+  # The drift case swaps a surface for itself (`ScopedEnv.Test`).
+  use ExUnit.Case, async: true
   use ExUnitProperties
 
   alias AshJourneys.{Approval, Index, Ir, Lock, Tour}
@@ -16,7 +16,6 @@ defmodule AshJourneys.IndexTest do
   @commit "0123456789abcdef0123456789abcdef01234567"
 
   setup context do
-    on_exit(fn -> Application.delete_env(:ash_journeys, :people_ui) end)
     %{root: Runs.root(context), declared: Runs.declared()}
   end
 
@@ -359,7 +358,7 @@ defmodule AshJourneys.IndexTest do
 
     test "text drift", %{root: root, declared: declared} do
       lock = approve!(root, declared)
-      Application.put_env(:ash_journeys, :people_ui, AshJourneys.Test.RenamedMember)
+      ScopedEnv.Test.put_env(:ash_journeys, :people_ui, AshJourneys.Test.RenamedMember)
 
       reasons = refused(root, lock, declared[@journey], "en", :drifted)
 

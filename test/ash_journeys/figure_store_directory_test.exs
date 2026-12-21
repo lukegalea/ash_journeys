@@ -1,5 +1,5 @@
 defmodule AshJourneys.FigureStoreDirectoryTest do
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
 
   alias AshJourneys.FigureStore.Directory
   alias AshJourneys.{Json, Raster}
@@ -16,8 +16,7 @@ defmodule AshJourneys.FigureStoreDirectoryTest do
 
   setup context do
     root = Runs.root(context)
-    Application.put_env(:ash_journeys, :evidence_root, Path.join(root, "evidence"))
-    ExUnit.Callbacks.on_exit(fn -> Application.delete_env(:ash_journeys, :evidence_root) end)
+    ScopedEnv.Test.put_env(:ash_journeys, :evidence_root, Path.join(root, "evidence"))
 
     %{root: root}
   end

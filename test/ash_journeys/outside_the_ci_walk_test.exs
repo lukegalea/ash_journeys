@@ -6,7 +6,7 @@ defmodule AshJourneys.OutsideTheCiWalkTest do
   """
 
   # Reads config :ash_journeys, outside_the_ci_walk:.
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
 
   alias AshJourneys.{Approval, Lock}
   alias AshJourneys.Test.Runs
@@ -20,8 +20,7 @@ defmodule AshJourneys.OutsideTheCiWalkTest do
     root = Runs.root(context)
     declared = Runs.declared()
 
-    Application.put_env(:ash_journeys, :outside_the_ci_walk, [@headless])
-    on_exit(fn -> Application.delete_env(:ash_journeys, :outside_the_ci_walk) end)
+    ScopedEnv.Test.put_env(:ash_journeys, :outside_the_ci_walk, [@headless])
 
     %{root: root, declared: declared}
   end
@@ -125,15 +124,13 @@ defmodule AshJourneys.OutsideTheCiWalkTest do
   end
 
   test "outside_the_ci_walk?/1 is false with the config absent or unset for the journey" do
-    on_exit(fn -> Application.delete_env(:ash_journeys, :outside_the_ci_walk) end)
-
-    Application.delete_env(:ash_journeys, :outside_the_ci_walk)
+    ScopedEnv.Test.delete_env(:ash_journeys, :outside_the_ci_walk)
     refute Lock.outside_the_ci_walk?(@headless)
 
-    Application.put_env(:ash_journeys, :outside_the_ci_walk, ["another_journey"])
+    ScopedEnv.Test.put_env(:ash_journeys, :outside_the_ci_walk, ["another_journey"])
     refute Lock.outside_the_ci_walk?(@headless)
 
-    Application.put_env(:ash_journeys, :outside_the_ci_walk, [:remove_a_person])
+    ScopedEnv.Test.put_env(:ash_journeys, :outside_the_ci_walk, [:remove_a_person])
     assert Lock.outside_the_ci_walk?(@headless)
   end
 end

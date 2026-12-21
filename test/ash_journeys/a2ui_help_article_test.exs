@@ -5,8 +5,8 @@ defmodule AshJourneys.A2ui.HelpArticleTest do
   where the surface has a proven tour. A journey that is not proven gives no node.
   """
 
-  # Surfaces are swapped through the application environment.
-  use ExUnit.Case, async: false
+  # Surfaces are swapped per test (`ScopedEnv.Test`).
+  use ExUnit.Case, async: true
 
   alias AshJourneys.{Approval, Index, Lock}
   alias AshJourneys.A2ui.HelpArticle
@@ -23,11 +23,6 @@ defmodule AshJourneys.A2ui.HelpArticleTest do
   }
 
   setup context do
-    on_exit(fn ->
-      Application.delete_env(:ash_journeys, :people_ui)
-      Application.delete_env(:ash_journeys, :teams_ui)
-    end)
-
     %{root: Runs.root(context), declared: Runs.declared()}
   end
 
@@ -182,7 +177,7 @@ defmodule AshJourneys.A2ui.HelpArticleTest do
       declared: declared
     } do
       lock = approve!(root, declared, [{@journey, "en"}])
-      Application.put_env(:ash_journeys, :people_ui, AshJourneys.Test.RenamedMember)
+      ScopedEnv.Test.put_env(:ash_journeys, :people_ui, AshJourneys.Test.RenamedMember)
 
       assert {:error, :drifted, [_ | _]} = node(root, lock, declared[@journey], "en")
     end
@@ -289,7 +284,7 @@ defmodule AshJourneys.A2ui.HelpArticleTest do
 
       # The renamed surface draws no form. No text names it, so the run still proves
       # the journey; only the tour has nothing to point at.
-      Application.put_env(:ash_journeys, :people_ui, AshJourneys.Test.RenamedMember)
+      ScopedEnv.Test.put_env(:ash_journeys, :people_ui, AshJourneys.Test.RenamedMember)
       assert {:proven, _proof} = Index.status(root, lock, journey, "en", manifest_opts: @admin)
 
       assert {:ok, node} =

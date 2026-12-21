@@ -127,7 +127,7 @@ defmodule AshJourneys.Lock do
   """
   @spec outside_the_ci_walk?(String.t()) :: boolean()
   def outside_the_ci_walk?(id) do
-    Application.get_env(:ash_journeys, :outside_the_ci_walk, [])
+    ScopedEnv.get_env(:ash_journeys, :outside_the_ci_walk, [])
     |> List.wrap()
     |> Enum.any?(&(to_string(&1) == id))
   end
@@ -146,7 +146,7 @@ defmodule AshJourneys.Lock do
   journey reference outside a task reads it here.
   """
   @spec declared() :: {:ok, declared()} | {:error, [String.t()]}
-  def declared, do: declared(Application.get_env(:ash_journeys, :journeys, []))
+  def declared, do: declared(ScopedEnv.get_env(:ash_journeys, :journeys, []))
 
   @doc """
   The journeys `modules` declare (each a module using `AshJourneys.Journeys`), by

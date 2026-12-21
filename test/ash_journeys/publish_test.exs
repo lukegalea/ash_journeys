@@ -1,5 +1,5 @@
 defmodule AshJourneys.PublishTest do
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
 
   alias AshJourneys.{Approval, Json, Lock, Manifest, Publish, Run, RunEvidence}
   alias AshJourneys.Test.Runs
@@ -51,15 +51,14 @@ defmodule AshJourneys.PublishTest do
 
   setup context do
     unconfigured()
-    on_exit(&unconfigured/0)
 
     %{root: Runs.root(context), declared: Runs.declared()}
   end
 
-  # Neither a sink another test left nor one left for the next.
+  # No sink, store or root, whatever the global configuration holds.
   defp unconfigured do
     for key <- [:evidence_sink, :figure_store, :evidence_root],
-        do: Application.delete_env(:ash_journeys, key)
+        do: ScopedEnv.Test.delete_env(:ash_journeys, key)
   end
 
   test "records each accepted run with the sink and archives each approved figure", %{
@@ -126,8 +125,8 @@ defmodule AshJourneys.PublishTest do
     root: root,
     declared: declared
   } do
-    Application.put_env(:ash_journeys, :evidence_sink, RecordingSink)
-    Application.put_env(:ash_journeys, :figure_store, RecordingStore)
+    ScopedEnv.Test.put_env(:ash_journeys, :evidence_sink, RecordingSink)
+    ScopedEnv.Test.put_env(:ash_journeys, :figure_store, RecordingStore)
 
     Runs.write!(root, declared, "ci-1", @journey, "en")
     assert {:ok, _} = Publish.approve(root, "ci-1", declared, ci: Runs.ci())
@@ -195,8 +194,8 @@ defmodule AshJourneys.PublishTest do
     root: root,
     declared: declared
   } do
-    Application.put_env(:ash_journeys, :evidence_sink, RefusingSink)
-    Application.put_env(:ash_journeys, :figure_store, RecordingStore)
+    ScopedEnv.Test.put_env(:ash_journeys, :evidence_sink, RefusingSink)
+    ScopedEnv.Test.put_env(:ash_journeys, :figure_store, RecordingStore)
 
     Runs.write!(root, declared, "ci-1", @journey, "en")
 
@@ -228,7 +227,7 @@ defmodule AshJourneys.PublishTest do
     root: root,
     declared: declared
   } do
-    Application.put_env(:ash_journeys, :evidence_sink, AlreadyRecordedSink)
+    ScopedEnv.Test.put_env(:ash_journeys, :evidence_sink, AlreadyRecordedSink)
 
     Runs.write!(root, declared, "ci-1", @journey, "en")
 

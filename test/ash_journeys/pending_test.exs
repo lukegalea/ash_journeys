@@ -6,7 +6,8 @@ defmodule AshJourneys.PendingTest do
   publish it refuses it, saying why.
   """
 
-  # The guide reads take their journeys and root from the application environment.
+  # async: false: a test here compiles a manual, which reads `config :ash_journeys,
+  # journeys: [...]` with `Application.compile_env/3`, so it sets that key globally.
   use ExUnit.Case, async: false
 
   import Spark.Test

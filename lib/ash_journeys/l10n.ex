@@ -40,7 +40,7 @@ defmodule AshJourneys.L10n do
   (`config :gettext, :default_locale`, `"en"` when unset).
   """
   @spec source_locale() :: String.t()
-  def source_locale, do: to_string(Application.get_env(:gettext, :default_locale, "en"))
+  def source_locale, do: to_string(ScopedEnv.get_env(:gettext, :default_locale, "en"))
 
   @doc """
   Every msgid the `declared` journeys (`AshJourneys.Lock.declared/1`) say, with the

@@ -68,7 +68,7 @@ if Code.ensure_loaded?(AshPaper.Raster) do
     """
     @spec theme() :: {:ok, Theme.t()} | {:error, [String.t()]}
     def theme do
-      case Application.get_env(:ash_journeys, :manual_theme) do
+      case ScopedEnv.get_env(:ash_journeys, :manual_theme) do
         {module, function, args} when is_atom(module) and is_atom(function) and is_list(args) ->
           case apply(module, function, args) do
             %Theme{} = theme ->
