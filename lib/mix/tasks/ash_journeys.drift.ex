@@ -59,7 +59,7 @@ defmodule Mix.Tasks.AshJourneys.Drift do
         run_id
 
       _argv ->
-        case System.get_env("JOURNEYS_RUN_ID") do
+        case ScopedEnv.os_env("JOURNEYS_RUN_ID") do
           run_id when is_binary(run_id) and run_id != "" ->
             run_id
 

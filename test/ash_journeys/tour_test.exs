@@ -7,8 +7,8 @@ defmodule AshJourneys.TourTest do
   the whole tour.
   """
 
-  # Surfaces are swapped through the application environment.
-  use ExUnit.Case, async: false
+  # Surfaces are swapped per test (`ScopedEnv.Test`).
+  use ExUnit.Case, async: true
 
   alias AshJourneys.{Approval, Index, Lock, Manifest, Tour}
   alias AshJourneys.Test.{JourneySource, Runs, TeamJourneys}
@@ -17,11 +17,6 @@ defmodule AshJourneys.TourTest do
   @admin [catalog: :admin_v1]
 
   setup context do
-    on_exit(fn ->
-      Application.delete_env(:ash_journeys, :people_ui)
-      Application.delete_env(:ash_journeys, :teams_ui)
-    end)
-
     %{root: Runs.root(context), declared: Runs.declared()}
   end
 
@@ -328,7 +323,7 @@ defmodule AshJourneys.TourTest do
 
       assert {:ok, %{steps: [_add]}} = Tour.for_declaration(journey, :people, "en")
 
-      Application.put_env(:ash_journeys, :people_ui, AshJourneys.Test.RenamedMember)
+      ScopedEnv.Test.put_env(:ash_journeys, :people_ui, AshJourneys.Test.RenamedMember)
 
       assert Tour.for_declaration(journey, :people, "en") ==
                {:error, :unanchored,
@@ -373,7 +368,7 @@ defmodule AshJourneys.TourTest do
 
       # The renamed surface draws no form. No text names it, so the run still proves
       # the journey; only the tour has nothing to point at.
-      Application.put_env(:ash_journeys, :people_ui, AshJourneys.Test.RenamedMember)
+      ScopedEnv.Test.put_env(:ash_journeys, :people_ui, AshJourneys.Test.RenamedMember)
       assert {:proven, _proof} = Index.status(root, lock, journey, "en")
 
       assert Tour.for_surface(root, lock, journey, :people, "en") ==
@@ -394,7 +389,7 @@ defmodule AshJourneys.TourTest do
         """)
 
       lock = approve!(root, declared, [{"sample", "en"}])
-      Application.put_env(:ash_journeys, :people_ui, nil)
+      ScopedEnv.Test.put_env(:ash_journeys, :people_ui, nil)
 
       assert {:error, :unanchored, [reason]} =
                Tour.for_surface(root, lock, declared["sample"], :people, "en")

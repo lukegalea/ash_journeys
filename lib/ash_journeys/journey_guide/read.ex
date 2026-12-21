@@ -162,7 +162,7 @@ defmodule AshJourneys.JourneyGuide.Read do
   end
 
   defp root do
-    case Application.get_env(:ash_journeys, :root) do
+    case ScopedEnv.get_env(:ash_journeys, :root) do
       nil -> File.cwd!()
       app when is_atom(app) -> Application.app_dir(app)
       path when is_binary(path) -> path

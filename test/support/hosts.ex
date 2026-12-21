@@ -6,11 +6,11 @@ defmodule AshJourneys.Test.Surfaces do
   # `:people_ui` moves the surface away from what a declaration was verified
   # against, as a rename after approval would.
   def surface(:people),
-    do: %{ui: Application.get_env(:ash_journeys, :people_ui, AshJourneys.Test.Member)}
+    do: %{ui: ScopedEnv.get_env(:ash_journeys, :people_ui, AshJourneys.Test.Member)}
 
   # `:teams_ui` does the same for the teams surface.
   def surface(:teams),
-    do: %{ui: Application.get_env(:ash_journeys, :teams_ui, AshJourneys.Test.Team)}
+    do: %{ui: ScopedEnv.get_env(:ash_journeys, :teams_ui, AshJourneys.Test.Team)}
 
   def surface(:accounts), do: %{ui: AshJourneys.Test.Account}
   def surface(:assets), do: %{ui: AshJourneys.Test.Asset}

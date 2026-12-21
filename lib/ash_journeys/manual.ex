@@ -143,7 +143,7 @@ defmodule AshJourneys.Manual do
   `declared/1` gives them.
   """
   @spec declared() :: {:ok, %{String.t() => t()}} | {:error, [String.t()]}
-  def declared, do: declared(Application.get_env(:ash_journeys, :manuals, []))
+  def declared, do: declared(ScopedEnv.get_env(:ash_journeys, :manuals, []))
 
   @doc """
   The manuals `modules` declare (each a module using `AshJourneys.Manual`), by id.

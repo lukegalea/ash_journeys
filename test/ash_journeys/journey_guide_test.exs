@@ -4,8 +4,9 @@ defmodule AshJourneys.JourneyGuideTest do
   through a code interface, over the configured journeys and the lock.
   """
 
-  # The journeys and the project root are application configuration.
-  use ExUnit.Case, async: false
+  # The journeys and the project root are application configuration, set per test
+  # (`ScopedEnv.Test`).
+  use ExUnit.Case, async: true
 
   alias AshJourneys.Approval
   alias AshJourneys.Test.{Domain, JourneyGuide, Runs}
@@ -19,14 +20,8 @@ defmodule AshJourneys.JourneyGuideTest do
     for locale <- ["en", "fr"], do: Runs.write!(root, declared, "ci-1", @journey, locale)
     assert {:ok, _} = Approval.approve(root, "ci-1", declared, ci: Runs.ci())
 
-    previous = Application.fetch_env!(:ash_journeys, :journeys)
-    Application.put_env(:ash_journeys, :journeys, [AshJourneys.Test.Offboarding])
-    Application.put_env(:ash_journeys, :root, root)
-
-    on_exit(fn ->
-      Application.put_env(:ash_journeys, :journeys, previous)
-      Application.delete_env(:ash_journeys, :root)
-    end)
+    ScopedEnv.Test.put_env(:ash_journeys, :journeys, [AshJourneys.Test.Offboarding])
+    ScopedEnv.Test.put_env(:ash_journeys, :root, root)
 
     %{root: root}
   end
@@ -88,7 +83,7 @@ defmodule AshJourneys.JourneyGuideTest do
   end
 
   test "a configuration that does not read fails the read" do
-    Application.put_env(:ash_journeys, :journeys, [String])
+    ScopedEnv.Test.put_env(:ash_journeys, :journeys, [String])
     assert {:error, error} = Domain.guides("en")
     assert Exception.message(error) =~ "String does not use AshJourneys.Journeys"
   end

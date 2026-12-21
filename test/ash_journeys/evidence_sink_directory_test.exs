@@ -1,4 +1,5 @@
 defmodule AshJourneys.EvidenceSinkDirectoryTest do
+  # async: false: a test here changes the working directory, which is node-global.
   use ExUnit.Case, async: false
 
   alias AshJourneys.EvidenceSink.Directory

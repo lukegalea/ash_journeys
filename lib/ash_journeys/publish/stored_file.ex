@@ -8,7 +8,7 @@ defmodule AshJourneys.Publish.StoredFile do
   @default_root Path.join("priv/journeys", "evidence")
 
   @spec root() :: Path.t()
-  def root, do: Application.get_env(:ash_journeys, :evidence_root, @default_root)
+  def root, do: ScopedEnv.get_env(:ash_journeys, :evidence_root, @default_root)
 
   @spec atomic(Path.t(), binary()) :: :ok | {:error, {:write, String.t(), term()}}
   def atomic(path, bytes) do

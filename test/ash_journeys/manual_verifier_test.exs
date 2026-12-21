@@ -4,8 +4,8 @@ defmodule AshJourneys.ManualVerifierTest do
   the line its error points at.
   """
 
-  # A manual reads `config :ash_journeys, journeys: [...]` when it compiles, and
-  # some tests set it.
+  # async: false: a manual reads `config :ash_journeys, journeys: [...]` with
+  # `Application.compile_env/3` when it compiles, and some tests set it globally.
   use ExUnit.Case, async: false
 
   import Spark.Test

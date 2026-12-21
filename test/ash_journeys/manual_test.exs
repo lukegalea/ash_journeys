@@ -4,8 +4,8 @@ defmodule AshJourneys.ManualTest do
   run proves it in the locale, or the whole manual refused with every reason.
   """
 
-  # The drift case swaps a surface through the application environment.
-  use ExUnit.Case, async: false
+  # The drift case swaps a surface for itself (`ScopedEnv.Test`).
+  use ExUnit.Case, async: true
 
   alias AshJourneys.{Approval, Export, Index, Json, Lock, Manifest, Manual}
   alias AshJourneys.Test.Runs
@@ -18,7 +18,6 @@ defmodule AshJourneys.ManualTest do
   @admin [manifest_opts: [catalog: :admin_v1]]
 
   setup context do
-    on_exit(fn -> Application.delete_env(:ash_journeys, :people_ui) end)
     declared = Runs.declared([AshJourneys.Test.Offboarding, AshJourneys.Test.TeamJourneys])
     {:ok, manuals} = Manual.declared([AshJourneys.Test.Manuals])
     %{root: Runs.root(context), declared: declared, manual: manuals["administrators"]}
@@ -266,9 +265,8 @@ defmodule AshJourneys.ManualTest do
       manual: manual
     } do
       approve!(root, declared)
-      Application.put_env(:ash_journeys, :people_ui, AshJourneys.Test.RenamedMember)
-      Application.put_env(:ash_journeys, :teams_ui, AshJourneys.Test.RenamedTeam)
-      on_exit(fn -> Application.delete_env(:ash_journeys, :teams_ui) end)
+      ScopedEnv.Test.put_env(:ash_journeys, :people_ui, AshJourneys.Test.RenamedMember)
+      ScopedEnv.Test.put_env(:ash_journeys, :teams_ui, AshJourneys.Test.RenamedTeam)
 
       reasons = refused(root, declared, manual, "en")
       assert Enum.any?(reasons, &String.starts_with?(&1, "#{@revoke} (en) is drifted: "))
