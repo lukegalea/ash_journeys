@@ -10,7 +10,7 @@
   layout shift, swapped text, a colour that moved) throws some antialiased pixel far
   past 4/255, whatever its pixel count, where 64/255 could admit a real recolour of a
   small mark — and the pixel count is room for the browser rasterizer's own jitter,
-  which keystone's contract page measures at 81 pixels, every channel off by at most
+  which a host app's page measures at 81 pixels, every channel off by at most
   3, in one 31×72 box, per browser session. A lock that records its own tolerance
   keeps it; a project adopts the new one by editing `tolerance` in its
   `journeys.lock.json` (`approve` preserves what the lock records).

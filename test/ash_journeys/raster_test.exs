@@ -156,7 +156,7 @@ defmodule AshJourneys.RasterTest do
     end
 
     test "the rasterizer's jitter a long-lived page shows is within the tolerance" do
-      # Measured on keystone's contract page (Chromium headless-shell 1254):
+      # Measured on a host app's page (Chromium headless-shell 1254):
       # two pill chips' caps, 81 antialiased pixels in one 31x72 box, every
       # channel off by at most 3, whichever way the session rasterized them.
       base = Runs.raster(40, 30)
