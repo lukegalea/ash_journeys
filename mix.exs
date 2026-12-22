@@ -39,7 +39,7 @@ defmodule AshJourneys.MixProject do
       # Configuration is read through `ScopedEnv.get_env/3`, which is
       # `Application.get_env/3` unless the host's test build turns on per-test
       # overrides. Not on Hex, so pinned to a tag.
-      {:scoped_env, github: "lukegalea/scoped_env", tag: "v0.1.0"},
+      {:scoped_env, github: "lukegalea/scoped_env", tag: "v0.2.0"},
       {:ash_a2ui, github: "lukegalea/ash_a2ui", optional: true},
       {:ash_bpmn, github: "lukegalea/ash_bpmn", optional: true},
       {:ash_state_machine, "~> 0.2", optional: true},
