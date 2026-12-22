@@ -245,7 +245,7 @@ defmodule AshJourneys.LockTest do
 
     test "the default tolerance is tight on the channel, roomy on the pixel count" do
       # The channel bound keeps real changes out; the pixel count is the room
-      # the browser's own raster jitter needs (keystone's contract page: 81
+      # the browser's own raster jitter needs (a host app's page: 81
       # pixels, every channel off by at most 3, per session).
       assert Lock.default_tolerance() == %{pixels: 192, channel_delta: 4}
     end
