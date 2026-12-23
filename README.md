@@ -83,6 +83,7 @@ Not on Hex. As a git dependency:
 - Elixir `~> 1.18`; CI runs 1.20.4 with OTP 27.3.4. A project that adds `ash_a2ui` needs the Elixir that
   `ash_a2ui` asks for. No database is needed by this package.
 - It brings [`scoped_env`](https://github.com/lukegalea/scoped_env), a git dependency pinned to tag `v0.2.0`.
+- Add `:ash_journeys` to `import_deps` in `.formatter.exs`, so journeys and manuals are written without parentheses.
 - `ash_a2ui`, `ash_bpmn` and `ash_state_machine` are optional: add the ones your journeys name tables and forms,
   process tasks or transitions through.
 - `ash_paper`, for PDF manuals, is optional and pinned to a commit. Mix holds your project to that commit; see
