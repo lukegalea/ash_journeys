@@ -11,6 +11,10 @@ defmodule AshJourneys.Anchors.A2ui do
     * each row action it performs or names with `ui({:row_action, id})`, and each
       table it frames, is in the manifest of the surface the step's persona is on
       (`AshJourneys.Ir.step_surfaces/1`);
+    * each pinned act it presses, or names with `ui({:press, act})`, is in the
+      manifest's `pinned_acts`; the confirmation the act asks for is the one the step
+      declares, and each prompt field it fills is one the act asks for, with each
+      required field given a value that casts;
     * each anchor a step acts through (`primary_action`, `reveal`, `select_card`,
       `tab`, `sort`, `page`, and `back to: …, anchor: …`, on its `to` surface) is
       in the `anchors` of that manifest as the surface declares it, and is of the
@@ -43,6 +47,7 @@ defmodule AshJourneys.Anchors.A2ui do
     OpenRow,
     Page,
     PrimaryAction,
+    Press,
     Reveal,
     RowAction,
     Say,
@@ -60,6 +65,7 @@ defmodule AshJourneys.Anchors.A2ui do
   @step_kinds [
     :open,
     :row_action,
+    :press,
     :fill_form,
     :next_step,
     :back,
@@ -81,6 +87,7 @@ defmodule AshJourneys.Anchors.A2ui do
     :expect_shows,
     :expect_task,
     :expect_request,
+    :expect_refused,
     :label
   ]
 
@@ -111,6 +118,13 @@ defmodule AshJourneys.Anchors.A2ui do
       {:error, message} ->
         [classify(at, action, [{:row_action, id}], "row action #{inspect(id)}: #{message}")]
     end
+  end
+
+  defp body(at, %Press{act: act} = press, _resource) do
+    declared(at, press, "press #{inspect(act)}", [{:pinned_act, act}], fn manifest ->
+      with {:ok, act} <- SurfaceLookup.pinned_act(manifest, act, at.surface),
+           do: prompt(at, press, act)
+    end)
   end
 
   defp body(at, %Figure{frame: {:table, table}} = figure, _resource) do
@@ -260,6 +274,79 @@ defmodule AshJourneys.Anchors.A2ui do
 
   defp body(_at, _figure, _resource), do: []
 
+  # What the act asks for first, and what the step gives it: a `confirm` that
+  # matches, a value for each prompt field the step names, a value for each field
+  # that is required.
+  defp prompt(at, %Press{} = press, act) do
+    asked = Map.get(act, :confirm)
+    fields = Map.get(act, :prompt_fields, [])
+    given = Keyword.keys(press.values)
+    unknown = given -- Enum.map(fields, & &1.name)
+    missing = for %{required: true, name: name} <- fields, name not in given, do: name
+
+    Enum.concat([
+      confirmation(at, press, asked),
+      for(
+        name <- unknown,
+        do:
+          err(
+            at,
+            press,
+            "press #{inspect(act.name)}: the prompt has no field #{inspect(name)} (it has #{inspect(Enum.map(fields, & &1.name))})"
+          )
+      ),
+      for(
+        name <- missing,
+        do:
+          err(
+            at,
+            press,
+            "press #{inspect(act.name)}: the prompt needs a value for #{inspect(name)}; give it in `values:`"
+          )
+      ),
+      for(
+        {name, value} <- press.values,
+        field = Enum.find(fields, &(&1.name == name)),
+        field != nil,
+        reason = prompt_value(field, value),
+        do: err(at, press, "press #{inspect(act.name)}: #{reason}")
+      )
+    ])
+  end
+
+  defp confirmation(_at, %Press{confirm: true}, asked) when asked != nil, do: []
+  defp confirmation(_at, %Press{confirm: false}, nil), do: []
+
+  defp confirmation(at, %Press{confirm: true} = press, nil),
+    do: [
+      err(
+        at,
+        press,
+        "press #{inspect(press.act)} is declared confirm: true, but asks for no confirmation"
+      )
+    ]
+
+  defp confirmation(at, %Press{confirm: false} = press, asked),
+    do: [
+      err(
+        at,
+        press,
+        "press #{inspect(press.act)} asks for confirmation (#{asked}); declare it confirm: true"
+      )
+    ]
+
+  defp prompt_value(%{name: name, type: type}, value) when is_atom(type) and type != nil do
+    case Ash.Type.cast_input(Ash.Type.get_type(type), value, []) do
+      {:ok, _value} ->
+        nil
+
+      _error ->
+        "#{inspect(value)} does not cast to the prompt field #{inspect(name)} (#{inspect(type)})"
+    end
+  end
+
+  defp prompt_value(_field, _value), do: nil
+
   defp task(_at, %Expect{task: nil}), do: []
 
   defp task(at, %Expect{task: {process, task, _state}} = expect) do
@@ -342,6 +429,14 @@ defmodule AshJourneys.Anchors.A2ui do
   defp missing({kind, id}, surface), do: {kind, id, surface}
 
   defp declares?(manifest, {:row_action, id}), do: has?(manifest.row_actions, id)
+
+  defp declares?(manifest, {:pinned_act, name}) do
+    case Map.get(manifest, :pinned_acts) do
+      %{actions: actions} -> Enum.any?(actions, &(&1.name == name))
+      _none -> false
+    end
+  end
+
   defp declares?(manifest, {:table, id}), do: has?(manifest.tables, id)
   defp declares?(manifest, {:form, id}), do: has?(manifest.forms, id)
   defp declares?(manifest, {:section, id}), do: has?(manifest.sections, id)
@@ -482,6 +577,15 @@ defmodule AshJourneys.Anchors.A2ui do
               )
             ]
         end
+
+      {_name, %Ui{target: {:press, act}}} ->
+        declared(
+          at,
+          say,
+          "ui({:press, #{inspect(act)}})",
+          [{:pinned_act, act}],
+          &with({:ok, _act} <- SurfaceLookup.pinned_act(&1, act, at.surface), do: [])
+        )
 
       {_name, %Ui{target: target}} when is_tuple(target) ->
         declared(

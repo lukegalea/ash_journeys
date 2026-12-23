@@ -49,7 +49,7 @@ defmodule AshJourneys.Pending do
   @typedoc """
   What a pending journey waits for. `kind` is what is missing (`:surface`,
   `:row_action`, `:table`, `:form`, `:section`, `:field`, `:step`,
-  `:primary_action`, `:anchor` or `:binding`), `id` names it as the journey
+  `:primary_action`, `:pinned_act`, `:anchor` or `:binding`), `id` names it as the journey
   does, `surface` is the surface it was looked for on (`nil` for a surface or a
   binding), `step` is the step that names it (`nil` for a binding), and `message`
   is the error the journey would fail with were it not pending. `app` is there

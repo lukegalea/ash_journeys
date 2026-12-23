@@ -86,13 +86,13 @@ defmodule AshJourneys.Manifest.Step do
       `%{"node" => n, "type" => kind, "surface" => surface, "status" =>
       "performed" | "failed", ...}`: `node` is its index in the step's IR `body`
       (`AshJourneys.Ir`), and its target is under the same key as in the IR
-      (`"id"` for a row action, `"form"`, `"table"`, `"anchor"` for a step that
-      acts through a manifest anchor), with `"record"`, the primary key of the
+      (`"id"` for a row action, `"act"` for a pressed act, `"form"`, `"table"`,
+      `"anchor"` for a step that acts through a manifest anchor), with `"record"`, the primary key of the
       record it acted on, when there is one. An interaction through an anchor
       also records its `"effect"`, `%{"kind" => kind, "path" => path, "before"
       => before, "after" => after}`: `"state"` (the data-model value at `path`
       a tab, card, sort or page changed), `"revealed"` (the values a reveal
-      showed), `"landed"` (the page a primary action opened) or `"restored"`
+      showed), `"landed"` (the page a primary action or a pressed act opened) or `"restored"`
       (the page and query state a history back brought back); `before` and
       `after` are what the runner read, as strings. An interaction after the
       one that failed was never attempted, and is not listed.

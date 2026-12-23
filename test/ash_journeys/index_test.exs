@@ -48,6 +48,7 @@ defmodule AshJourneys.IndexTest do
                     }
                   ],
                   forms: [],
+                  pinned_acts: [],
                   transitions: [],
                   tasks: []
                 }}

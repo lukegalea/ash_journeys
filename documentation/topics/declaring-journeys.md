@@ -60,6 +60,53 @@ kind, is an error naming both. `AshJourneys.Dsl.anchored_kinds/0` maps each step
 kind to the anchor kind it needs. The start-of-run check confirms the catalog the
 run renders draws each one (the basic catalog draws no sort, page or reveal).
 
+A page can pin acts: buttons that stay in view and run an Ash action on the record
+the page is about (`pinned_acts` of an `AshA2ui` surface). `press` presses one, by
+the name the manifest lists, and the `expect` after it says what it caused: the page
+it lands on, the record it changed, the trace of its action, or that it was turned
+down:
+
+```elixir
+step :approve, as: :reviewer do
+  open :review
+  press :approve, on: :proposal
+  say "Choose %{act}.", act: ui({:press, :approve})
+  expect record: {:proposal, state: :approved}
+end
+
+step :decide, as: :reviewer do
+  press :decide, on: :proposal, confirm: true, values: [verdict: "yes"]
+  figure :prompt, frame: :dialog
+  say "Choose %{act}, give a verdict and confirm.", act: ui({:press, :decide})
+  expect lands_on: :queue
+end
+
+step :own_proposal, as: :proposer do
+  open :review
+  press :approve, on: :proposal
+  say "Choose %{act}.", act: ui({:press, :approve})
+  expect refused: true
+end
+```
+
+`on:` is the world binding whose record the act runs on, when it is not the record
+the page is about; leave it out for the page's own. `confirm: true` declares that
+the act asks for confirmation (an act with `prompt_fields`, or one that previews its
+effects) and the journey gives it, and only then may a `figure` frame `:dialog`;
+`values:` fills the prompt, by field name. The verifiers check, when the module
+compiles, that the page pins the act, that `confirm` is what the act asks for, that
+each value names a prompt field and casts, and that each required prompt field has
+one. The start-of-run check confirms the catalog the run renders draws the act (the
+basic catalog pins none). A runner records each press as an interaction naming the
+act (`"act"`).
+
+`expect refused: true` says the step was turned down, whatever the reason: a `press`
+whose action refuses the actor or the record, or an `open` the persona may not make.
+The page shows the refusal and nothing was written, so it cannot also expect a
+`trace`, `record`, `lands_on` or `task`; give those to an `expect` of their own. It
+does not say which rule refused: a journey that must show why says it in a `say`, and
+the rule itself is proved by the resource's tests.
+
 A step can also say where a business process stands. With `processes:` naming
 the host's `AshJourneys.ProcessRegistry` (process key to BPMN XML), `expect task:`
 names a user task and whether the process instance whose subject is a bound record

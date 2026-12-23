@@ -194,6 +194,12 @@ defmodule AshJourneys.L10n do
     with {:ok, action} <- SurfaceLookup.row_action(manifest, id, surface), do: {:ok, action.label}
   end
 
+  defp resolve(%{"type" => "press", "act" => act}, manifest, surface) do
+    with {:ok, act} <- existing_atom(act),
+         {:ok, act} <- SurfaceLookup.pinned_act(manifest, act, surface),
+         do: {:ok, act.label}
+  end
+
   defp resolve(%{"type" => "field", "in" => container, "field" => name}, manifest, surface) do
     with {:ok, container} <- SurfaceLookup.container(manifest, container, surface),
          {:ok, name} <- existing_atom(name),

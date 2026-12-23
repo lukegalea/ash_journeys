@@ -31,7 +31,7 @@ defmodule AshJourneys.Index do
   alias AshJourneys.{Info, Lock, Manifest, Pending, Purpose, SurfaceLookup, Transitions}
 
   # The body node types that act on the surface the persona is on.
-  @acts ~w(row_action fill next_step back submit open_row search) ++
+  @acts ~w(row_action press fill next_step back submit open_row search) ++
           ~w(primary_action reveal select_card tab sort page)
 
   @typedoc "A declared journey, as `AshJourneys.Lock.declared/1` gives each one."
@@ -57,10 +57,13 @@ defmodule AshJourneys.Index do
       opens a row of or searches;
     * `row_actions`: each row action with its table, and the Ash resource and
       action it runs, from the surface's A2UI manifest;
+    * `pinned_acts`: each pinned act a step presses, with the Ash resource and
+      action it runs (`nil` for a link; act names are the IR's strings), from the surface's A2UI
+      manifest;
     * `forms`: each form a step submits, with the Ash resource and action it
       runs, from the surface's A2UI manifest;
-    * `transitions`: each state-machine edge (`AshStateMachine`) a row action or a
-      submitted form may take, as the resource, the Ash action and the states it
+    * `transitions`: each state-machine edge (`AshStateMachine`) a row action, a
+      pressed act or a submitted form may take, as the resource, the Ash action and the states it
       leaves and enters, one entry per pair. It is what the action declares; which
       edge a run takes depends on the seeded world (`AshJourneys.Preflight.check_world/4`);
     * `tasks`: each process task a step expects (`expect task:`), with its state
@@ -82,6 +85,9 @@ defmodule AshJourneys.Index do
               resource: module(),
               action: atom()
             }
+          ],
+          pinned_acts: [
+            %{surface: String.t(), act: String.t(), resource: module(), action: atom()}
           ],
           forms: [
             %{surface: String.t(), id: String.t(), resource: module(), action: atom()}
@@ -163,12 +169,14 @@ defmodule AshJourneys.Index do
 
     {row_actions, action_problems} = resolve(ir, "row_action", "id", &row_action(&1, registry))
     {forms, form_problems} = resolve(ir, "submit", "form", &form(&1, registry))
+    {acts, act_problems} = resolve(ir, "press", "act", &pinned_act(&1, registry))
 
-    case action_problems ++ form_problems do
+    case action_problems ++ form_problems ++ act_problems do
       [] ->
         row_actions = row_actions |> Enum.map(&elem(&1, 1)) |> Enum.sort()
         forms = forms |> Enum.map(&elem(&1, 1)) |> Enum.sort()
-        runs = row_actions ++ forms
+        pinned_acts = acts |> Enum.map(&elem(&1, 1)) |> Enum.sort()
+        runs = row_actions ++ Enum.reject(pinned_acts, &is_nil(&1.action)) ++ forms
         %{opens: opens, lands_on: lands_on, acts_on: acts_on} = surface_refs(ir)
 
         named =
@@ -190,6 +198,7 @@ defmodule AshJourneys.Index do
            surfaces: Enum.sort(Enum.uniq(opens ++ lands_on ++ acts_on)),
            tables: Enum.sort(Enum.uniq(framed ++ tables ++ named)),
            row_actions: row_actions,
+           pinned_acts: pinned_acts,
            forms: forms,
            transitions:
              runs
@@ -233,6 +242,24 @@ defmodule AshJourneys.Index do
     else
       {:error, problem} -> {:error, ["form #{id}: #{problem}"]}
     end
+  end
+
+  defp pinned_act(%{"surface" => surface, "act" => name}, registry) do
+    with {:ok, surface_id} <- surface_id(surface),
+         {:ok, manifest} <- SurfaceLookup.declared(registry, surface_id),
+         {:ok, act_name} <- act_name(name),
+         {:ok, act} <- SurfaceLookup.pinned_act(manifest, act_name, surface_id) do
+      {:ok, %{surface: surface, act: name, resource: manifest.resource, action: act.ash_action}}
+    else
+      {:error, problem} -> {:error, ["pinned act #{name}: #{problem}"]}
+    end
+  end
+
+  # An act name in an IR names a declared act, so its atom exists.
+  defp act_name(name) do
+    {:ok, String.to_existing_atom(name)}
+  rescue
+    ArgumentError -> {:error, "#{inspect(name)} is not an act"}
   end
 
   defp row_action(%{"surface" => surface, "id" => id}, registry) do

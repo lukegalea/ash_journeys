@@ -14,6 +14,7 @@ defmodule AshJourneys.Ui do
     * `ui({:field, form_or_section, name})`: a field's label, in the form
       (`"form.create"`, `"form.update"`) or the section (its anchor) named;
     * `ui({:step, form, step})`: a stepped form's step title;
+    * `ui({:press, act})`: the button text of a pinned act;
     * `ui({:primary_action, table})`: the table's primary row action's label;
     * `ui({:section, id})`: a section nav entry's text.
 
@@ -26,6 +27,7 @@ defmodule AshJourneys.Ui do
   @type target ::
           atom()
           | {:row_action, String.t()}
+          | {:press, atom()}
           | {:field, String.t(), atom()}
           | {:step, String.t(), String.t()}
           | {:primary_action, String.t()}
@@ -37,6 +39,7 @@ defmodule AshJourneys.Ui do
   @spec ui(target()) :: t()
   def ui(target) when is_atom(target), do: %__MODULE__{target: target}
   def ui({:row_action, id} = target) when is_binary(id), do: %__MODULE__{target: target}
+  def ui({:press, act} = target) when is_atom(act), do: %__MODULE__{target: target}
 
   def ui({:field, container, name} = target) when is_binary(container) and is_atom(name),
     do: %__MODULE__{target: target}
@@ -49,7 +52,7 @@ defmodule AshJourneys.Ui do
 
   def ui(other) do
     raise ArgumentError,
-          "ui/1 takes a surface id, {:row_action, id}, {:field, form_or_section, name}, " <>
+          "ui/1 takes a surface id, {:row_action, id}, {:press, act}, {:field, form_or_section, name}, " <>
             "{:step, form, step}, {:primary_action, table} or {:section, id}, got: " <>
             inspect(other)
   end

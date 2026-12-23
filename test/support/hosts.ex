@@ -14,6 +14,7 @@ defmodule AshJourneys.Test.Surfaces do
 
   def surface(:accounts), do: %{ui: AshJourneys.Test.Account}
   def surface(:assets), do: %{ui: AshJourneys.Test.Asset}
+  def surface(:review), do: %{ui: AshJourneys.Test.ReviewUI}
   def surface(:home), do: %{ui: nil}
   def surface(:sign_in), do: %{ui: nil}
   def surface(_id), do: nil
