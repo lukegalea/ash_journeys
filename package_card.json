@@ -1,0 +1,91 @@
+{
+  "status": {
+    "stage": "early",
+    "note": "0.x and git only. The API will change."
+  },
+  "spectrum": {
+    "rung": "declaration",
+    "note": "A journey is checked at compile time, and only a recorded run proves it."
+  },
+  "links": {
+    "domain_map": "https://github.com/lukegalea/ash_enterprise/blob/main/docs/DOMAIN-MAP.md",
+    "spectrum": "https://github.com/lukegalea/ash_enterprise/blob/main/docs/manifesto/08-models-observe-declarations-decide.md#the-spectrum"
+  },
+  "works_with": [
+    {
+      "package": "ash_a2ui",
+      "enables": "Tables, forms and row actions a journey names are checked against the surface's manifest, and a guide renders as a help article.",
+      "evidence": "lib/ash_journeys/surface_lookup.ex"
+    },
+    {
+      "package": "ash_bpmn",
+      "enables": "A step can expect a process instance to be waiting at, or past, a user task.",
+      "evidence": "lib/ash_journeys/process_lookup.ex"
+    },
+    {
+      "package": "ash_state_machine",
+      "enables": "A run fails before its first step when a record cannot take a transition the journey needs.",
+      "evidence": "lib/ash_journeys/transitions.ex"
+    },
+    {
+      "package": "ash_paper",
+      "enables": "Proven journeys become a PDF manual that is read back and checked before it is written.",
+      "evidence": "lib/ash_journeys/manual/paper.ex"
+    },
+    {
+      "package": "ash_browser_tests",
+      "enables": "A browser walks each journey and writes the run that approval reads.",
+      "evidence": "lib/ash_journeys/tour.ex"
+    },
+    {
+      "package": "ash_acceptance",
+      "enables": "Runs of journeys marked for acceptance count as evidence for acceptance criteria.",
+      "evidence": "lib/ash_journeys/purpose.ex"
+    }
+  ],
+  "surfaces": [
+    {
+      "name": "`use AshJourneys.Journeys`",
+      "kind": "DSL: journeys and their steps",
+      "evidence": "lib/ash_journeys/journeys.ex"
+    },
+    {
+      "name": "`use AshJourneys.Manual`",
+      "kind": "DSL: journeys as a book",
+      "evidence": "lib/ash_journeys/manual.ex"
+    },
+    {
+      "name": "`mix ash_journeys.approve`, `.lock`, `.impact`, `.drift`",
+      "kind": "tasks: approve runs and keep them honest",
+      "evidence": "lib/mix/tasks/ash_journeys.approve.ex"
+    },
+    {
+      "name": "`mix ash_journeys.export`, `.manual`",
+      "kind": "tasks: pages and PDFs",
+      "evidence": "lib/mix/tasks/ash_journeys.export.ex"
+    },
+    {
+      "name": "`AshJourneys.Index`, `Tour`, `JourneyGuide`",
+      "kind": "in-app help and agent answers",
+      "evidence": "lib/ash_journeys/index.ex"
+    },
+    {
+      "name": "`AshJourneys.Coverage.report/3`",
+      "kind": "function: surfaces no journey names",
+      "evidence": "lib/ash_journeys/coverage.ex"
+    },
+    {
+      "name": "`SurfaceRegistry`, `Persona`, `World`",
+      "kind": "behaviours your application implements",
+      "evidence": "lib/ash_journeys/world.ex"
+    }
+  ],
+  "example": "test/ash_journeys/lock_test.exs",
+  "limits": [
+    "It has no browser. Walking a journey is `ash_browser_tests`' job.",
+    "You supply the surface registry, the personas and the seeded world.",
+    "A run is approved only from a GitHub Actions job, looked up with the `gh` command.",
+    "A pending journey is compiled but never run, approved or published.",
+    "An A2UI surface manifest must be version 3."
+  ]
+}

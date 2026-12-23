@@ -12,12 +12,21 @@ defmodule AshJourneys.MixProject do
       elixirc_paths: elixirc_paths(Mix.env()),
       deps: deps(),
       description:
-        "Declarative user journeys for Ash: one declaration, proven by runs, published as docs.",
+        "Declare a user journey once, checked against your Ash application when it compiles. Approved browser runs of it become how-to pages, in-app help and PDF manuals.",
       package: [
         licenses: ["MIT"],
         files: ~w(lib priv mix.exs README.md CHANGELOG.md usage-rules.md LICENSE)
       ],
-      docs: [main: "readme", extras: ["README.md"]]
+      docs: [
+        main: "readme",
+        extras: [
+          "README.md",
+          "documentation/topics/declaring-journeys.md",
+          "documentation/topics/runs-and-approval.md",
+          "documentation/topics/pages-and-manuals.md",
+          "documentation/topics/help-and-exports.md"
+        ]
+      ]
     ]
   end
 
