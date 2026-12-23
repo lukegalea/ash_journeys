@@ -176,6 +176,20 @@ defmodule AshJourneys.Ir do
       %{"type" => "request", "protocol" => "http", "method" => "PATCH",
         "route" => "/api/items/:id"}
 
+  ## Pinned acts
+
+  A `press` is a node of its own naming the act and the surface that pins it. `"on"`
+  is the binding whose record the act runs on, `nil` when it runs on the page's own
+  record. `"values"` (the prompt's field values) is present only when the step gives
+  some. An `expect refused: true` adds `"refused" => true` to its expect node, and
+  no other expect has the key, so every IR made before either existed is unchanged.
+
+      %{"type" => "press", "act" => "approve", "on" => "proposal", "confirm" => false,
+        "surface" => "review"}
+
+  A `ui({:press, act})` binding is `%{"type" => "press", "act" => "approve",
+  "surface" => "review"}`.
+
   ## Process tasks
 
   An `expect` with `task:` adds a `task` node after the expect node (and after its
@@ -199,6 +213,7 @@ defmodule AshJourneys.Ir do
     OpenRow,
     Page,
     PrimaryAction,
+    Press,
     Reveal,
     RowAction,
     Say,
@@ -377,7 +392,9 @@ defmodule AshJourneys.Ir do
   defp body(entity, on), do: [node(entity, on)]
 
   defp expected?(%Expect{} = e),
-    do: e.trace != [] or e.record != nil or e.lands_on != nil or e.one_correlation or e.audit
+    do:
+      e.trace != [] or e.record != nil or e.lands_on != nil or e.one_correlation or e.audit or
+        e.refused
 
   defp node(%Open{surface: surface, bindings: bindings}, _on) do
     open = %{"type" => "open", "surface" => string(surface)}
@@ -395,6 +412,17 @@ defmodule AshJourneys.Ir do
       "confirm" => action.confirm,
       "surface" => string(on)
     }
+  end
+
+  defp node(%Press{} = press, on) do
+    %{
+      "type" => "press",
+      "act" => string(press.act),
+      "on" => string(press.on),
+      "confirm" => press.confirm,
+      "surface" => string(on)
+    }
+    |> put_present("values", if(press.values != [], do: json_object(press.values)))
   end
 
   defp node(%Fill{form: nil, anchor: anchor, with: value}, on),
@@ -499,6 +527,7 @@ defmodule AshJourneys.Ir do
       "record" => record(expect.record),
       "lands_on" => string(expect.lands_on)
     }
+    |> put_present("refused", if(expect.refused, do: true))
   end
 
   defp task_node(%Expect{task: nil}), do: []
@@ -594,6 +623,9 @@ defmodule AshJourneys.Ir do
 
   defp ui(%Ui{target: {:row_action, id}}, on),
     do: %{"type" => "row_action", "id" => id, "surface" => string(on)}
+
+  defp ui(%Ui{target: {:press, act}}, on),
+    do: %{"type" => "press", "act" => string(act), "surface" => string(on)}
 
   defp ui(%Ui{target: {:field, container, name}}, on),
     do: %{"type" => "field", "in" => container, "field" => string(name), "surface" => string(on)}

@@ -171,4 +171,28 @@ defmodule AshJourneys.SurfaceLookup do
         {:ok, action}
     end
   end
+
+  @doc """
+  The act `name` of the manifest's `pinned_acts`, or an error naming the ones the
+  surface pins (or saying it pins none: the basic catalog draws no pinned acts, and
+  a surface pinned to an instant has none that run).
+  """
+  @spec pinned_act(map(), atom(), atom()) :: {:ok, map()} | {:error, String.t()}
+  def pinned_act(manifest, name, surface) do
+    case Map.get(manifest, :pinned_acts) do
+      nil ->
+        {:error, "surface #{inspect(surface)} pins no acts"}
+
+      %{actions: actions} ->
+        case Enum.find(actions, &(&1.name == name)) do
+          nil ->
+            {:error,
+             "surface #{inspect(surface)} pins no act #{inspect(name)} " <>
+               "(it pins #{inspect(Enum.map(actions, & &1.name))})"}
+
+          act ->
+            {:ok, act}
+        end
+    end
+  end
 end

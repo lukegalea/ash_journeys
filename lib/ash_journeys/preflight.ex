@@ -18,6 +18,9 @@ defmodule AshJourneys.Preflight do
     * every section a step frames, expects to see or names with `ui/1`, and the
       fields of those sections, are drawn;
     * every table whose primary action a step names with `ui/1` draws one;
+    * every act a step presses is pinned by the page as the run renders it (the
+      basic catalog draws no pinned acts), and asks for the confirmation the step
+      declares;
     * every anchor a step acts through (`AshA2ui.Manifest`'s `anchors`) is in the
       manifest as the run renders it.
 
@@ -44,7 +47,7 @@ defmodule AshJourneys.Preflight do
   """
 
   alias AshJourneys.Dsl.{Back, Expect, Figure, Fill, NextStep, Open, OpenRow, RowAction}
-  alias AshJourneys.Dsl.{Page, PrimaryAction, Reveal, SelectCard, Sort, Tab}
+  alias AshJourneys.Dsl.{Page, PrimaryAction, Press, Reveal, SelectCard, Sort, Tab}
   alias AshJourneys.Dsl.{Say, Step, Submit}
   alias AshJourneys.{Info, Ir, SurfaceLookup, Transitions, Ui}
 
@@ -60,6 +63,7 @@ defmodule AshJourneys.Preflight do
       Enum.flat_map(steps, &step(registry, manifest_opts, &1)) ++
         forms(registry, manifest_opts, steps)
     end)
+    |> Enum.uniq()
     |> case do
       [] -> :ok
       errors -> {:error, errors}
@@ -128,6 +132,16 @@ defmodule AshJourneys.Preflight do
             {:error, message} -> {["step #{inspect(name)}: #{message}"], nil}
           end
 
+        %Press{} = press, _asked ->
+          case pinned_act(registry, surface, press.act, opts) do
+            {:ok, %{} = act} ->
+              confirm = Map.get(act, :confirm)
+              {confirm(name, press, confirm), confirm}
+
+            {:error, message} ->
+              {["step #{inspect(name)}: #{message}"], nil}
+          end
+
         %Figure{frame: :dialog, name: figure}, nil ->
           {[
              """
@@ -180,6 +194,27 @@ defmodule AshJourneys.Preflight do
     end
   end
 
+  defp pinned_act(registry, surface, name, opts) do
+    with {:ok, manifest} <- SurfaceLookup.manifest(registry, surface, opts) do
+      SurfaceLookup.pinned_act(manifest, name, surface)
+    end
+  end
+
+  defp confirm(_step, %Press{confirm: true}, confirm) when confirm != nil, do: []
+  defp confirm(_step, %Press{confirm: false}, nil), do: []
+
+  defp confirm(step, %Press{confirm: true, act: act}, nil) do
+    [
+      "step #{inspect(step)}: act #{inspect(act)} is declared confirm: true, but asks for no confirmation"
+    ]
+  end
+
+  defp confirm(step, %Press{confirm: false, act: act}, confirm) do
+    [
+      "step #{inspect(step)}: act #{inspect(act)} asks for confirmation (#{confirm}); declare it confirm: true"
+    ]
+  end
+
   defp confirm(_step, %RowAction{confirm: true}, confirm) when confirm != nil, do: []
   defp confirm(_step, %RowAction{confirm: false}, nil), do: []
 
@@ -227,7 +262,7 @@ defmodule AshJourneys.Preflight do
     named =
       for %Say{bindings: bindings} <- narration,
           {_name, %Ui{target: target}} <- bindings,
-          is_tuple(target) and elem(target, 0) in [:primary_action, :section, :field],
+          is_tuple(target) and elem(target, 0) in [:primary_action, :press, :section, :field],
           do: target
 
     framed ++ shown ++ named
@@ -245,6 +280,13 @@ defmodule AshJourneys.Preflight do
     case SurfaceLookup.form(manifest, container, surface) do
       {:ok, _form} -> nil
       {:error, _} -> undrawn_section_field(manifest, container, name, surface)
+    end
+  end
+
+  defp undrawn(manifest, {:press, act}, surface) do
+    case SurfaceLookup.pinned_act(manifest, act, surface) do
+      {:ok, _act} -> nil
+      {:error, message} -> message
     end
   end
 
@@ -428,6 +470,20 @@ defmodule AshJourneys.Preflight do
 
       {:error, message} ->
         {[err(at, message)], {states, rows}}
+    end
+  end
+
+  # An act that runs on a record the page is not about is a transition of that
+  # record; the page's own record is not a binding, so its state is not followed.
+  defp transition(at, %Press{act: name, on: binding}, {states, rows}) when binding != nil do
+    with {:ok, manifest} <- SurfaceLookup.manifest(at.registry, at.surface, at.opts),
+         {:ok, act} <- SurfaceLookup.pinned_act(manifest, name, at.surface) do
+      {errors, states} =
+        take(at, "act #{inspect(name)}", manifest.resource, act.ash_action, binding, states)
+
+      {errors, {states, rows}}
+    else
+      {:error, message} -> {[err(at, message)], {states, rows}}
     end
   end
 

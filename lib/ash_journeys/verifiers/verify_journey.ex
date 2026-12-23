@@ -45,6 +45,7 @@ defmodule AshJourneys.Verifiers.VerifyJourney do
     Journey,
     OpenRow,
     PrimaryAction,
+    Press,
     Reveal,
     RowAction,
     Open,
@@ -313,7 +314,10 @@ defmodule AshJourneys.Verifiers.VerifyJourney do
   defp body(dsl, journey, path, body, bound) do
     {errors, {_confirmed?, bound}} =
       Enum.flat_map_reduce(body, {false, bound}, fn entity, {confirmed?, bound} ->
-        confirmed? = confirmed? or match?(%RowAction{confirm: true}, entity)
+        confirmed? =
+          confirmed? or match?(%RowAction{confirm: true}, entity) or
+            match?(%Press{confirm: true}, entity)
+
         errors = entry(dsl, journey, path, entity, bound, confirmed?)
         {errors, {confirmed?, binds(entity, bound)}}
       end)
@@ -326,6 +330,26 @@ defmodule AshJourneys.Verifiers.VerifyJourney do
 
   defp entry(dsl, journey, path, %RowAction{} = action, bound, _confirmed?),
     do: binding(dsl, journey, path, action, action.on, bound)
+
+  defp entry(dsl, journey, path, %Press{} = press, bound, _confirmed?) do
+    on =
+      if press.on == nil,
+        do: [],
+        else: binding(dsl, journey, path, press, press.on, bound)
+
+    values =
+      for {name, value} <- press.values, problem = json_problem(value), problem != nil do
+        err(
+          dsl,
+          journey,
+          press,
+          path,
+          "press #{inspect(press.act)}: the value of #{inspect(name)} must be JSON data: #{problem}"
+        )
+      end
+
+    on ++ values
+  end
 
   defp entry(dsl, journey, path, %OpenRow{} = open_row, bound, _confirmed?),
     do: binding(dsl, journey, path, open_row, open_row.on, bound)
@@ -475,7 +499,8 @@ defmodule AshJourneys.Verifiers.VerifyJourney do
     nothing =
       if expect.trace == [] and is_nil(expect.record) and is_nil(expect.lands_on) and
            not expect.audit and expect.shows == [] and is_nil(expect.task) and
-           expect.text == [] and is_nil(expect.row) and expect.request == [],
+           expect.text == [] and is_nil(expect.row) and expect.request == [] and
+           not expect.refused,
          do: [
            err(
              dsl,
@@ -483,7 +508,7 @@ defmodule AshJourneys.Verifiers.VerifyJourney do
              expect,
              path,
              "expect expects nothing; give it a trace, record, lands_on, shows, task, " <>
-               "text, row or request"
+               "text, row, request or refused"
            )
          ],
          else: []
@@ -512,6 +537,7 @@ defmodule AshJourneys.Verifiers.VerifyJourney do
 
     Enum.concat([
       nothing,
+      refused(dsl, journey, path, expect),
       qualifiers,
       record,
       task(dsl, journey, path, expect, bound),
@@ -522,6 +548,31 @@ defmodule AshJourneys.Verifiers.VerifyJourney do
   end
 
   defp entry(_dsl, _journey, _path, _open, _bound, _confirmed?), do: []
+
+  defp refused(_dsl, _journey, _path, %Expect{refused: false}), do: []
+
+  # A refused step wrote nothing and went nowhere, so it expects none of what a
+  # step that worked leaves behind.
+  defp refused(dsl, journey, path, %Expect{} = expect) do
+    clashes =
+      for {what, present?} <- [
+            trace: expect.trace != [] or expect.audit or expect.one_correlation,
+            record: expect.record != nil,
+            lands_on: expect.lands_on != nil,
+            task: expect.task != nil
+          ],
+          present?,
+          do: what
+
+    if clashes == [],
+      do: [],
+      else: [
+        err(dsl, journey, expect, path, """
+        expect refused: true says nothing was done, so it cannot also expect \
+        #{Enum.join(clashes, ", ")}; put those in an expect of their own\
+        """)
+      ]
+  end
 
   defp task(_dsl, _journey, _path, %Expect{task: nil, subject: nil}, _bound), do: []
 

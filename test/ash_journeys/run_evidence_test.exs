@@ -235,6 +235,22 @@ defmodule AshJourneys.RunEvidenceTest do
       end
     end
 
+    test "a pressed act is an interaction that names the act", %{captured: captured} do
+      pressed = %{
+        "node" => 1,
+        "type" => "press",
+        "surface" => "review",
+        "act" => "approve",
+        "record" => "p1",
+        "status" => "performed",
+        "effect" => %{"kind" => "landed", "before" => "/review", "after" => "/queue"}
+      }
+
+      json = step_json(captured, &put_in(&1, ["interactions"], [pressed]))
+      assert {:ok, manifest} = Manifest.from_json(json)
+      assert hd(manifest.steps).interactions == [pressed]
+    end
+
     test "an interaction, expectation or audit entry of no known shape", %{captured: captured} do
       json =
         step_json(

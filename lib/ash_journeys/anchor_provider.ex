@@ -46,6 +46,7 @@ defmodule AshJourneys.AnchorProvider do
     OpenRow,
     Page,
     PrimaryAction,
+    Press,
     Reveal,
     RowAction,
     Say,
@@ -62,7 +63,7 @@ defmodule AshJourneys.AnchorProvider do
   @typedoc """
   A kind of step a provider may support:
 
-    * A2UI steps: `:row_action`, `:fill_form` (`fill` of an A2UI form),
+    * A2UI steps: `:row_action`, `:press` (a pinned act), `:expect_refused`, `:fill_form` (`fill` of an A2UI form),
       `:next_step`, `:back`, `:submit`, `:open_row`, `:search`, `:primary_action`,
       `:reveal`, `:select_card`, `:tab`, `:sort`, `:page`, `:figure_frame` (a
       figure framing anything but the page, or highlighting a row), `:expect_shows`,
@@ -155,6 +156,7 @@ defmodule AshJourneys.AnchorProvider do
   @spec kinds(struct()) :: [step_kind()]
   def kinds(%Open{}), do: [:open]
   def kinds(%RowAction{}), do: [:row_action]
+  def kinds(%Press{}), do: [:press]
   def kinds(%Fill{anchor: nil}), do: [:fill_form]
   def kinds(%Fill{}), do: [:fill]
   def kinds(%NextStep{}), do: [:next_step]
@@ -183,7 +185,8 @@ defmodule AshJourneys.AnchorProvider do
       {e.task != nil, :expect_task},
       {e.text != [], :expect_text},
       {e.row != nil, :expect_row},
-      {e.request != [], :expect_request}
+      {e.request != [], :expect_request},
+      {e.refused, :expect_refused}
     ]
     |> Enum.filter(&elem(&1, 0))
     |> Enum.map(&elem(&1, 1))

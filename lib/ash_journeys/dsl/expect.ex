@@ -22,6 +22,7 @@ defmodule AshJourneys.Dsl.Expect do
     shows: [],
     one_correlation: false,
     audit: false,
+    refused: false,
     __spark_metadata__: nil
   ]
 
@@ -40,6 +41,7 @@ defmodule AshJourneys.Dsl.Expect do
           shows: [shown()],
           one_correlation: boolean(),
           audit: boolean(),
+          refused: boolean(),
           record: {atom(), keyword()} | nil,
           lands_on: atom() | nil,
           task: task() | nil,

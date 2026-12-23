@@ -564,7 +564,7 @@ defmodule AshJourneys.Manifest do
     {if(problems == [], do: value), problems}
   end
 
-  @interaction_targets ~w(id form table anchor)
+  @interaction_targets ~w(id form table anchor act)
   @effect_kinds ~w(state revealed landed restored)
 
   defp interaction(map, path) do

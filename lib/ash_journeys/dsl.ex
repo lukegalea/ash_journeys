@@ -12,6 +12,7 @@ defmodule AshJourneys.Dsl do
 
     * surface ids (`open`, `lands_on`, `ui/1`) against the host's
       `AshJourneys.SurfaceRegistry`;
+    * pinned-act names (`press`) against the manifest's `pinned_acts`;
     * row-action and table ids (`row_action`, `frame: {:table, id}`,
       `ui({:row_action, id})`) against the `AshA2ui.Manifest` of the surface the
       step's persona is on;
@@ -123,6 +124,44 @@ defmodule AshJourneys.Dsl do
         type: :boolean,
         default: false,
         doc: "The action asks for confirmation and the journey confirms it."
+      ]
+    ]
+  }
+
+  @press %Spark.Dsl.Entity{
+    name: :press,
+    describe: """
+    Presses an act the page pins: an `act` of the surface's `pinned_acts`, named as
+    the `AshA2ui.Manifest` of the surface the persona is on names it. `on` is the
+    world binding whose record the act runs on, when that is not the record the page
+    is about. `confirm: true` says the act asks for confirmation, which the journey
+    gives, and `values` gives the prompt an act opens, by field name.
+
+    What the press causes is asserted by the `expect` that follows it: `lands_on`,
+    `record` and `trace` as for any step, or `refused: true` when the act is turned
+    down and nothing is written.
+    """,
+    examples: [
+      "press :approve",
+      "press :decide, on: :proposal, confirm: true, values: [verdict: \"yes\"]"
+    ],
+    target: Dsl.Press,
+    args: [:act],
+    schema: [
+      act: [type: :atom, required: true, doc: "The act's name in the manifest's `pinned_acts`."],
+      on: [
+        type: :atom,
+        doc: "The world binding whose record the act runs on, when not the page's own."
+      ],
+      confirm: [
+        type: :boolean,
+        default: false,
+        doc: "The act asks for confirmation and the journey confirms it."
+      ],
+      values: [
+        type: :keyword_list,
+        default: [],
+        doc: "The prompt's field values, by field name."
       ]
     ]
   }
@@ -433,7 +472,9 @@ defmodule AshJourneys.Dsl do
     correlation id, and `audit` requires the audit rows that correlation id wrote.
     `record` checks a bound record's attributes; `lands_on` the surface the
     persona ends up on; `shows` what the page shows: sections by their anchor, and
-    fields of a form or a section. `task` names a BPMN user task by its process key
+    fields of a form or a section. `refused: true` says the step was turned down (an `open` the persona may not
+    make, a `press` the act's action refuses): the page shows the refusal, and
+    nothing was written. `task` names a BPMN user task by its process key
     and task id, and whether the instance whose subject is the record bound to
     `subject` is waiting at it or has completed it.
 
@@ -447,6 +488,7 @@ defmodule AshJourneys.Dsl do
       "expect trace: [:handle_event, {:ash_action, :deactivate}], one_correlation: true, audit: true",
       "expect record: {:leaver, lifecycle_status: :inactive}",
       "expect lands_on: :sign_in",
+      "expect refused: true",
       ~S|expect shows: [{:section, "all"}, {:field, "form.update", :name}]|,
       ~S|expect task: {"accounts.offboard", "Review", :waiting}, subject: :leaver|,
       ~S|expect request: {:graphql, "UpdateItem", :mutation}|,
@@ -516,6 +558,13 @@ defmodule AshJourneys.Dsl do
       row: [
         type: {:tuple, [:string, :keyword_list]},
         doc: "`{anchor, on: binding, text: [text]}`: the bound record's row, and what it shows."
+      ],
+      refused: [
+        type: :boolean,
+        default: false,
+        doc:
+          "The step was turned down: the page shows a refusal and the action wrote nothing. " <>
+            "Put it after the `open` or `press` that was turned down."
       ]
     ]
   }
@@ -573,6 +622,7 @@ defmodule AshJourneys.Dsl do
       body: [
         @open,
         @row_action,
+        @press,
         @fill,
         @next_step,
         @back,

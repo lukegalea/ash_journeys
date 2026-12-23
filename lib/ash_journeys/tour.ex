@@ -47,6 +47,9 @@ defmodule AshJourneys.Tour do
   rows shows where the control is. When the reader has no such row, nothing on
   the page is the step's element, and the player says so instead of highlighting.
 
+  A step that presses a pinned act is anchored on the act's button, which the
+  page pins and so is on the page, not in a row.
+
   A step that acts through one of the manifest's `anchors` (`primary_action`,
   `reveal`, `select_card`, `tab`, `sort`, `page`) is anchored on that anchor's
   `selector`, inside a row of its table when the anchor acts on a row. The
@@ -78,7 +81,7 @@ defmodule AshJourneys.Tour do
   alias AshJourneys.{Index, Info, L10n, Lock, SurfaceLookup}
 
   # The body node types that act on the surface the persona is on (`AshJourneys.Index`).
-  @acts ~w(row_action fill next_step back submit open_row search) ++
+  @acts ~w(row_action press fill next_step back submit open_row search) ++
           ~w(primary_action reveal select_card tab sort page)
 
   @typedoc """
@@ -320,6 +323,12 @@ defmodule AshJourneys.Tour do
          do: {:ok, action.selector, row}
   end
 
+  defp target(%{"type" => "press", "act" => name}, _walked, manifest, surface) do
+    with {:ok, name} <- act_name(name),
+         {:ok, act} <- SurfaceLookup.pinned_act(manifest, name, surface),
+         do: {:ok, act.selector, nil}
+  end
+
   defp target(%{"type" => "open_row", "table" => id}, _walked, manifest, surface) do
     with {:ok, table} <- SurfaceLookup.table(manifest, id, surface),
          {:ok, row} <- row_frame(manifest, id, surface) do
@@ -388,6 +397,13 @@ defmodule AshJourneys.Tour do
     end
   end
 
+  # An act name in an IR names a declared act, so its atom exists.
+  defp act_name(name) do
+    {:ok, String.to_existing_atom(name)}
+  rescue
+    ArgumentError -> {:error, "#{inspect(name)} is not an act"}
+  end
+
   defp anchored(%{selector: nil}, _manifest, _surface), do: {:ok, nil}
 
   defp anchored(%{selector: selector, row: true, table: table}, manifest, surface) do
@@ -417,8 +433,12 @@ defmodule AshJourneys.Tour do
   @spec anchor(map(), String.t() | nil, map() | nil) :: {:ok, anchor()} | {:error, String.t()}
   def anchor(_manifest, nil, nil), do: {:error, "the manifest names no selector for it"}
 
-  def anchor(%{locators: locators}, selector, row) when is_map(locators) do
-    by_attribute = Map.new(Map.values(locators), &{&1.attribute, &1.shadow})
+  def anchor(%{locators: locators} = manifest, selector, row) when is_map(locators) do
+    by_attribute =
+      locators
+      |> Map.values()
+      |> Map.new(&{&1.attribute, &1.shadow})
+      |> Map.merge(pinned_bar(manifest))
 
     reads =
       for selector <- [selector, row && row.selector], selector != nil do
@@ -451,6 +471,13 @@ defmodule AshJourneys.Tour do
   def anchor(manifest, _selector, _row),
     do:
       {:error, "the surface's manifest (version #{inspect(manifest[:version])}) has no locators"}
+
+  # GAP: the manifest's `locators` do not name the pinned acts bar (lukegalea/ash_a2ui#423);
+  # its own selector says which attribute marks it, in the light DOM.
+  defp pinned_bar(%{pinned_acts: %{selector: selector}}),
+    do: Map.new(attributes(selector), &{&1, false})
+
+  defp pinned_bar(_manifest), do: %{}
 
   defp attributes(selector),
     do: for([_, attribute] <- Regex.scan(~r/\[\s*([\w-]+)/, selector), do: attribute)
