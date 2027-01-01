@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Lock ash 3.43.2 and mint 1.12.2 for this repository's own builds, past their published advisories. The
+  requirements in `mix.exs` are unchanged: a host takes the fixes in its own lock.
 - `press`: a step that presses an act a page pins (an `act` of an `AshA2ui` surface's `pinned_acts`), by its name in the surface's manifest, with `on:` the binding whose record it runs on when that is not the page's own, `confirm: true` for an act that asks for confirmation, and `values:` for the prompt it opens. It is checked when the module compiles (the act is pinned, `confirm` is what it asks for, each value names a prompt field and casts, each required field has one) and by the start-of-run check against the catalog the run renders. `ui({:press, act})` names its button text in narration. `AshJourneys.Index.references/1` lists each act pressed (`pinned_acts`) and the state-machine edges its action takes, a tour anchors the step on the act's button, and a run's `interactions` name the act (`"act"`).
 - `expect refused: true`: the step was turned down, nothing was written. It stands alone in its `expect`.
 - Both are additive: a journey that uses neither has the IR, and so the hash, it had, and an approved run still proves it. ash_a2ui is locked at its current `main` and scoped_env at `v0.3.0` (ash_a2ui needs it); the full suite passes on both.
